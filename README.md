@@ -1,88 +1,73 @@
-# qwave
+<p align="center">
+  <img src="assets/QWave.png" width="104" height="104" alt="QWave app icon">
+</p>
 
-A macOS audio editor with a GPUI interface and a non-interactive JSON CLI. Import audio into a self-contained project, edit individual source channels or several together, then audition and export the mix.
+<h1 align="center">QWave</h1>
 
-## Run
+<p align="center">
+  A minimalist multitrack audio editor for macOS, built with Rust and GPUI.
+</p>
+
+<p align="center">
+  <strong><a href="https://github.com/IgnacioCorrecher/qwave/releases/download/v0.3.0/QWave-0.3.0-macOS-arm64.dmg">Download for Apple Silicon</a></strong> ·
+  <a href="https://github.com/IgnacioCorrecher/qwave/releases">Releases</a> ·
+  <a href="docs/guide.md">User guide</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+![QWave editing a four-lane session with keys, drums, bass and room audio](docs/images/editor.png)
+
+QWave lets you edit one side of a stereo recording, clean up several tracks together, or cut a short excerpt from a long session. Work visually in the app or automate the same edits with the bundled JSON command-line tool.
+
+## Install
+
+1. Download the [macOS disk image](https://github.com/IgnacioCorrecher/qwave/releases/download/v0.3.0/QWave-0.3.0-macOS-arm64.dmg) on an Apple Silicon Mac (M-series).
+2. Open it, drag **QWave** into **Applications**, then eject the disk image.
+3. Launch QWave from Applications. This build is ad-hoc signed, without Apple notarization. If macOS blocks it, try opening it once, then go to **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple’s instructions](https://support.apple.com/102445).
+
+The [release page](https://github.com/IgnacioCorrecher/qwave/releases/tag/v0.3.0) includes a SHA-256 checksum. The app and CLI are bundled together; no Rust installation is needed.
+
+## Make your first edit
+
+<img align="right" src="docs/images/welcome.png" alt="QWave's welcome window with Open file and New project buttons" width="38%">
+
+1. Drop a recording into the window. Each source channel gets its own lane.
+2. Drag across the waveform. Press **Space** to listen, **⌘L** to loop, or **⌘2** to zoom in.
+3. Trim the selection, fade an edge, or normalize the selected lanes together. Use **M** and **S** to mute and solo.
+4. Save a self-contained `.qwave` project with **⌘S**. Export the entire mix with **⇧⌘E** or just the excerpt with **⌥⌘E**.
+
+<br clear="right">
+
+WAV support is built in. Other formats depend on macOS Core Audio or an optional FFmpeg installation. See the [editing and format guide](docs/guide.md) for channel routing, shortcuts and export details.
+
+## Automate edits
+
+The included `qwave` command takes frame ranges and returns structured JSON. For example, fade in the first second of a 48 kHz project and export a new file:
+
+```sh
+qwave=/Applications/QWave.app/Contents/MacOS/qwave
+"$qwave" project create session.qwave --sample-rate 48000
+"$qwave" project import session.qwave recording.wav
+"$qwave" project edit session.qwave fade-in --all --end-frame 48000
+"$qwave" project export session.qwave mix.wav
+```
+
+See the [CLI walkthrough](docs/guide.md#cli-project-walkthrough) for individual lane edits, waveform data and scripting.
+
+## Build from source
 
 Requires macOS, Rust and Apple's Command Line Tools. GPUI compiles Metal shaders at runtime.
 
 ```sh
 scripts/build-app.sh            # release app and matching CLI
-open target/qwave-0.2.1.app
-target/qwave-0.2.1.app/Contents/MacOS/qwave --help
+open target/qwave-0.3.0.app
+target/qwave-0.3.0.app/Contents/MacOS/qwave --help
 ```
 
-The versioned bundle can coexist with older installations. Move it to Applications if desired. To open another instance without closing the current one, use `open -n target/qwave-0.2.1.app`. To run from source, use `cargo run --locked --bin qwave-app`. For a CLI-only build use `cargo build --locked --no-default-features --bin qwave`.
+The versioned bundle can coexist with older installations. Move it to Applications if desired. To open another instance without closing the current one, use `open -n target/qwave-0.3.0.app`. To run from source, use `cargo run --locked --bin qwave-app`. For a CLI-only build use `cargo build --locked --no-default-features --bin qwave`.
 
-## Projects
+## Community
 
-A file and a lane are not necessarily the same thing: importing a stereo recording creates **two independently editable mono lanes**. Multiple imports share one timeline. Select a single lane for a left-only edit, several for a grouped edit, or all to keep everything aligned. Collapsing a lane only changes its presentation; neither collapse nor selection mutes or solos it. The final mix includes all remaining lanes. Source channel 1 routes to output 1, channel 2 to output 2, and so on. Mono sources are centered (equal power across the bus). The bus retains the largest imported channel count, even if a lane is removed. Lanes start at frame zero; shorter lanes contribute silence after their end. Samples are summed without normalization: float outputs can exceed full scale, while playback or conversion to integer audio may clip.
+[Report a bug](https://github.com/IgnacioCorrecher/qwave/issues/new) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-Opening a recording starts a project at its native rate. Imports into an existing project use its sample rate; mismatched rates are converted with linear interpolation. This is not a mastering-grade, band-limited resampler.
-
-Save the project as a `.qwave` file to retain audio and lane state without depending on the imported files. Export writes a separate audio file for delivery. There is no configured lane-count limit; memory, available storage, and the expense of mixing large projects are practical limits.
-
-### In the app
-
-Document commands live in the macOS **File** menu.
-
-1. **New Project** (⌘N) starts an empty 48 kHz session. **Import Audio…** (⌘I) adds one or more files. **File → Add Empty Lane** creates a mono lane for pasting; on the CLI use `qwave project add session.qwave --name Voice`. Alternatively, **Open Project or Audio…** (⌘O) opens an existing project or starts one from a recording at its own rate.
-2. Click a lane name to target it; Shift-click or ⌘-click to toggle more. **All Lanes** (⌘⇧A) targets every lane. Minimize moves a lane to the independently scrollable tray above the transport. Restore returns it to its original position among expanded lanes. Both areas share the same timeline; × removes it. Undo (⌘Z) restores a removed lane.
-3. Drag on the waveform to select time or click to set the cursor. **Select All Time** (⌘A) is independent of lane selection. Pinch or use the zoom buttons; scroll sideways to pan. Cut, copy, paste, delete, silence or keep the selection on the targeted lanes.
-4. **Save Project** (⌘S), then reopen the project with ⌘O. **Space** auditions the selection or plays from the cursor. **Export Mix…** (⌘⇧E) writes the complete project, regardless of selected time or lanes; type the desired extension in the save dialog.
-
-### CLI project walkthrough
-
-```sh
-qwave project create session.qwave --sample-rate 48000
-qwave project import session.qwave interview.wav music.wav
-qwave project inspect session.qwave       # ordered lanes, stable IDs, state, lengths
-qwave project select session.qwave --track 1,2
-qwave project waveform session.qwave --track 1 --buckets 256
-qwave project copy session.qwave excerpt.qwave --end-frame 48000
-qwave project edit session.qwave silence --track 2 --start-frame 12000 --end-frame 24000
-qwave project collapse session.qwave --track 1
-qwave project expand session.qwave --all
-qwave project paste session.qwave excerpt.qwave --start-frame 96000
-qwave project play session.qwave
-qwave project export session.qwave mix.wav
-qwave project remove session.qwave --track 2
-```
-
-Use IDs returned by `import` or `inspect`. Without targeting flags, edit/copy/paste/remove/collapse/expand use the saved selection. Use repeated `--track` flags, comma-separated IDs, or `--all` to override it. Frame ranges are zero-based, inclusive at the start and exclusive at the end. Newly imported lanes are selected together. Use `project select FILE` with no flags to clear the selection. Project mutations save on success. Keep copies if you need version history across CLI invocations; run one writer per project at a time. Project creation, clip creation, and final exports refuse existing destinations.
-
-## Formats and single-file commands
-
-```sh
-qwave formats
-qwave inspect input.wav
-qwave waveform input.wav --channels --start-frame 48000 --end-frame 96000 --buckets 256
-qwave play input.wav --start-frame 48000 --end-frame 96000
-qwave copy input.wav clip.wav --start-frame 48000 --end-frame 96000
-qwave cut input.wav cut.wav --start-frame 48000 --end-frame 96000 --clip-output removed.wav
-qwave paste cut.wav clip.wav restored.wav --start-frame 48000
-qwave delete input.wav deleted.wav --start-frame 48000 --end-frame 96000
-qwave trim input.wav trimmed.wav --start-frame 48000 --end-frame 96000
-qwave export trimmed.wav delivery.wav
-```
-
-Native WAV handles 8-, 16-, 24-, and 32-bit integer PCM and 32-bit float; native exports are 32-bit float. Additional import/export capabilities depend on the machine. Run `qwave formats` for backend information. An extension is not a guarantee that every codec, stream layout, or sample rate in that container will work; an actual conversion error is reported rather than silently writing WAV under another name. On macOS, Core Audio conversion is available via the system's `afconvert`; optional `ffmpeg` is discovered on the application process's `PATH`. No codec binary is bundled. For example, when available, use `.flac` for integer lossless, `.alac` for Apple Lossless in an MPEG-4 audio container, and `.m4a` for AAC. To preserve processed float samples without integer quantization, use native float WAV. File metadata and original speaker-layout tags are not preserved. External conversion uses temporary local files, so leave disk space for decoded audio.
-
-Single-file edit commands keep the channels together. Missing end means end of file, except on paste, where it means insert at the start offset. Giving paste both bounds replaces that range. Destinations are not overwritten. If a cut requests two destinations and the second write fails, the clip can remain.
-
-Waveform requests accept 1–4096 buckets and return at most one bucket per frame. Given `n` returned buckets and `length = end_frame - start_frame`, bucket `i` covers frames `start_frame + floor(i * length / n)` through (but excluding) `start_frame + floor((i + 1) * length / n)`.
-
-### Agent interface
-
-Commands never prompt. Success writes one JSON object with `schema_version: 1` and an `operation` to stdout. Project mutations return the updated state; export returns the destination and mix properties. Single-file inspect returns decoded audio properties; waveform returns `peaks` or `channel_peaks`; play returns `status: "completed"` after playback. Single-file WAV writes retain the existing `audio` result; other formats report the input to the encoder as `render`, not an invented encoded bit depth.
-
-Runtime failures write JSON on stderr with `error` and `message`. Exit codes: 0 success, 1 I/O/project/backend failure, 2 invalid CLI usage or invalid audio arguments, 3 playback device failure. Help, version, and syntax errors use standard text output.
-
-## Development
-
-```sh
-cargo fmt --check
-cargo check --locked --all-targets
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-```
+QWave is [MIT licensed](LICENSE). Third-party licenses are included in the app’s Resources folder.

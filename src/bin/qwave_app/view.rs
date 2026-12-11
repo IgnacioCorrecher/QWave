@@ -20,29 +20,101 @@ use super::{
     SilenceSelection, TogglePlayback, Track, TrimSelection, Undo, Waveform,
 };
 
-const BACKGROUND: u32 = 0x101010;
+const ACCENT: u32 = 0x75edc4;
+const BACKGROUND: u32 = 0x0e1014;
 const TRAY_HEADER: f32 = 24.;
 pub(super) fn row_height(minimized: bool) -> f32 {
-    if minimized { 40. } else { 86. }
+    if minimized { 42. } else { 142. }
 }
-const PANEL: u32 = 0x191919;
-const WELL: u32 = 0x121212;
-const CONTROL: u32 = 0x232323;
-const BORDER: u32 = 0x303030;
-const CONTROL_EDGE: u32 = 0x707070;
-const INK: u32 = 0xf3f3f3;
-const MUTED: u32 = 0xababab;
-const SECONDARY: u32 = 0x909090;
+const PANEL: u32 = 0x191d23;
+const WELL: u32 = 0x101318;
+const CONTROL: u32 = 0x252b33;
+const BORDER: u32 = 0x2a3039;
+const CONTROL_EDGE: u32 = 0x48515d;
+const INK: u32 = 0xf2f5f8;
+const MUTED: u32 = 0xb1bac7;
+const SECONDARY: u32 = 0x818e9e;
 
 fn gutter(compact: bool) -> Pixels {
-    px(if compact { 128. } else { 180. })
+    px(if compact { 150. } else { 206. })
 }
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let compact = window.viewport_size().width < px(710.);
+        let compact = window.viewport_size().width < px(790.);
+        let zoomed = self
+            .track
+            .as_ref()
+            .is_some_and(|t| t.visible.range != (0..t.audio.info().frames));
+        // Reserve the title, toolbar, ruler, transport and optional overview.
+        let available =
+            f32::from(window.viewport_size().height) - 204. - if zoomed { 32. } else { 0. };
+        let tray = if self.minimized.indices.is_empty() {
+            0.
+        } else {
+            (TRAY_HEADER + self.minimized.indices.len() as f32 * row_height(true))
+                .min(available * 0.45)
+        };
+        let height = ((available - tray) / self.expanded.indices.len().max(1) as f32)
+            .floor()
+            .clamp(120., 360.);
+        if height != self.lane_height {
+            self.lane_height = height;
+            self.expanded.state.remeasure();
+        }
         let track = self.track.as_ref();
         self.file_actions(cx)
+            .on_drop(
+                cx.listener(|editor, paths: &gpui::ExternalPaths, window, cx| {
+                    if editor.is_busy() {
+                        return;
+                    }
+                    let paths = paths.paths();
+                    if let [path] = paths
+                        && (editor.project.is_none()
+                            || path
+                                .extension()
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("qwave")))
+                    {
+                        let path = path.clone();
+                        editor.confirm_discard(window, cx, move |editor, _, cx| {
+                            editor.open(path, cx)
+                        });
+                    } else {
+                        editor.import_paths(paths.to_vec(), cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|editor, _: &super::ExportSelection, _, cx| editor.export(true, cx)),
+            )
+            .on_action(cx.listener(|editor, _: &super::Rewind, _, cx| editor.navigate(true, cx)))
+            .on_action(
+                cx.listener(|editor, _: &super::ClearSelection, _, cx| editor.navigate(false, cx)),
+            )
+            .on_action(
+                cx.listener(|editor, _: &super::FocusSelection, _, cx| editor.focus_selection(cx)),
+            )
+            .on_action(cx.listener(|editor, _: &super::FitTimeline, _, cx| {
+                if let Some(track) = &editor.track {
+                    editor.view(0..track.audio.info().frames, cx)
+                }
+            }))
+            .on_action(cx.listener(|editor, _: &super::FadeIn, _, cx| {
+                editor.change(Change::Effect("fade-in"), cx)
+            }))
+            .on_action(cx.listener(|editor, _: &super::FadeOut, _, cx| {
+                editor.change(Change::Effect("fade-out"), cx)
+            }))
+            .on_action(cx.listener(|editor, _: &super::Normalize, _, cx| {
+                editor.change(Change::Effect("normalize"), cx)
+            }))
+            .on_action(cx.listener(|editor, _: &super::GainDown, _, cx| {
+                editor.change(Change::Effect("gain-down"), cx)
+            }))
+            .on_action(cx.listener(|editor, _: &super::GainUp, _, cx| {
+                editor.change(Change::Effect("gain-up"), cx)
+            }))
             .track_focus(&self.focus)
             .tab_group()
             .on_key_down(|event, window, cx| {
@@ -78,6 +150,7 @@ impl Render for Editor {
             .on_action(cx.listener(|editor, _: &Undo, _, cx| editor.history(false, cx)))
             .on_action(cx.listener(|editor, _: &Redo, _, cx| editor.history(true, cx)))
             .on_action(cx.listener(|editor, _: &SelectAll, _, cx| editor.select_all(cx)))
+            .on_action(cx.listener(|editor, _: &super::ToggleLoop, _, cx| editor.toggle_loop(cx)))
             .on_action(cx.listener(|editor, _: &TogglePlayback, _, cx| editor.toggle_playback(cx)))
             .on_action(cx.listener(|editor, _: &Quit, window, cx| editor.close(window, cx)))
             .size_full()
@@ -94,7 +167,9 @@ impl Render for Editor {
                     .flex_1()
                     .min_h_0()
                     .child(self.workspace(track, compact, cx))
-                    .child(self.transport(track, compact, cx))
+                    .when(track.is_some(), |el| {
+                        el.child(self.transport(track, compact, cx))
+                    })
                     .when_some(self.error.clone(), |el, error| {
                         el.child(
                             div()
@@ -137,7 +212,14 @@ impl Editor {
         let name = match track {
             Some(track) if self.is_modified() => format!("{}  •", track.name),
             Some(track) => track.name.clone(),
-            None => "Project studio".into(),
+            None if self.project.is_some() => {
+                if self.is_modified() {
+                    "Untitled  •".into()
+                } else {
+                    "Untitled".into()
+                }
+            }
+            None => "Audio editor".into(),
         };
 
         div()
@@ -149,7 +231,7 @@ impl Editor {
                 div()
                     .flex()
                     .flex_none()
-                    .w(gutter(compact))
+                    .w(px(if fullscreen { 10. } else { 82. }))
                     // AppKit owns the traffic lights at the left of the titlebar.
                     .when(!fullscreen, |el| el.pl(px(80.)))
                     .child(drag_region().flex_1()),
@@ -159,9 +241,9 @@ impl Editor {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .mt(px(5.))
-                    .rounded_t_md()
-                    .bg(rgb(if track.is_some() { PANEL } else { WELL }))
+                    .items_center()
+                    .pr_3()
+                    .gap_1()
                     .child(
                         drag_region()
                             .flex()
@@ -170,8 +252,8 @@ impl Editor {
                             .items_center()
                             .px_3()
                             .gap_2()
-                            .child(signal(&[5., 10., 15., 9., 5.], 2., 1., MUTED))
-                            .child(label("qwave"))
+                            .child(signal(&[5., 10., 15., 9., 5.], 2., 1., ACCENT))
+                            .child(div().font_weight(FontWeight::BOLD).child("qwave"))
                             .child(label("/"))
                             .child(
                                 div()
@@ -180,13 +262,42 @@ impl Editor {
                                     .child(name),
                             ),
                     )
-                    .when_some(track, |el, track| {
-                        el.child(self.zoom_controls(track, compact, cx))
+                    .when(self.project.is_some(), |el| {
+                        el.child(
+                            button("import", Icon::Import, !self.is_busy(), false)
+                                .on_click(cx.listener(|e, _, _, cx| e.import_audio(cx))),
+                        )
+                        .child(
+                            button("save", Icon::Save, !self.is_busy(), false)
+                                .on_click(cx.listener(|e, _, _, cx| e.save_project(cx))),
+                        )
+                    })
+                    .when_some(track, |el, t| {
+                        let ready = !self.is_busy() && t.audio.info().frames > 0;
+                        el.when(t.selection.is_some(), |el| {
+                            el.child(
+                                pill(
+                                    "excerpt",
+                                    if compact {
+                                        "Selection…"
+                                    } else {
+                                        "Export selection"
+                                    },
+                                    ready,
+                                    false,
+                                )
+                                .on_click(cx.listener(|e, _, _, cx| e.export(true, cx))),
+                            )
+                        })
+                        .child(
+                            pill("export", "Export mix", ready, true)
+                                .on_click(cx.listener(|e, _, _, cx| e.export(false, cx))),
+                        )
                     }),
             )
     }
 
-    fn edit_bar(&self, track: &Track, cx: &mut Context<Self>) -> Div {
+    fn edit_bar(&self, track: &Track, compact: bool, cx: &mut Context<Self>) -> Div {
         let ready = !self.is_busy();
         let selection = track.selection.is_some() && ready && self.selected_count() > 0;
         let trim = selection
@@ -229,6 +340,24 @@ impl Editor {
                     ("delete", Icon::Delete, Change::Delete, selection),
                     ("trim", Icon::Trim, Change::Trim, trim),
                     ("silence", Icon::Silence, Change::Silence, selection),
+                    (
+                        "fade-in",
+                        Icon::FadeIn,
+                        Change::Effect("fade-in"),
+                        selection,
+                    ),
+                    (
+                        "fade-out",
+                        Icon::FadeOut,
+                        Change::Effect("fade-out"),
+                        selection,
+                    ),
+                    (
+                        "normalize",
+                        Icon::Normalize,
+                        Change::Effect("normalize"),
+                        selection,
+                    ),
                 ]
                 .into_iter()
                 .map(|(id, name, change, enabled)| {
@@ -238,20 +367,51 @@ impl Editor {
                 }),
             )
             .child(div().flex_1())
-            .child(
-                button("select-lanes", Icon::AllLanes, ready, false).on_click(
-                    cx.listener(|editor, _: &ClickEvent, _, cx| editor.select_all_lanes(cx)),
-                ),
-            )
-            .child(
-                button(
-                    "select-all",
-                    Icon::AllTime,
-                    ready && track.audio.info().frames > 0,
-                    false,
+            .when(!compact, |el| {
+                el.child(
+                    button("select-lanes", Icon::AllLanes, ready, false).on_click(
+                        cx.listener(|editor, _: &ClickEvent, _, cx| editor.select_all_lanes(cx)),
+                    ),
                 )
-                .on_click(cx.listener(|editor, _: &ClickEvent, _, cx| editor.select_all(cx))),
-            )
+                .child(
+                    button(
+                        "select-all",
+                        Icon::AllTime,
+                        ready && track.audio.info().frames > 0,
+                        false,
+                    )
+                    .on_click(cx.listener(|editor, _: &ClickEvent, _, cx| editor.select_all(cx))),
+                )
+            })
+            .child(self.zoom_controls(track, compact, cx))
+    }
+
+    fn begin_selection(&mut self, x: Pixels, extend: bool, cx: &mut Context<Self>) {
+        let Some(track) = &self.track else {
+            return;
+        };
+        let Some(frame) = self.frame_at(x) else {
+            return;
+        };
+        let range = &track.visible.range;
+        let width = f32::from(self.chart_bounds.get().size.width).max(1.);
+        let tolerance = ((range.end - range.start) as f64 * 5. / f64::from(width)) as u64;
+        let mut anchor = if extend { track.cursor } else { frame };
+        if let Some(s) = &track.selection {
+            let left = frame.abs_diff(s.start);
+            let right = frame.abs_diff(s.end);
+            if extend || left.min(right) <= tolerance {
+                anchor = if left < right { s.end } else { s.start };
+            }
+        }
+        self.drag_anchor = Some(anchor);
+        self.select_to(x, cx);
+    }
+
+    fn focus_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(range) = self.track.as_ref().and_then(|t| t.selection.clone()) {
+            self.view(range, cx);
+        }
     }
 
     fn workspace(&self, track: Option<&Track>, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -264,10 +424,14 @@ impl Editor {
             .bg(rgb(PANEL))
             .map(|el| match track {
                 Some(track) => el
-                    .child(self.edit_bar(track, cx))
-                    .child(time_ruler(track, compact))
-                    .child(self.chart(compact, cx)),
-                None => el.child(self.placeholder()),
+                    .child(self.edit_bar(track, compact, cx))
+                    .child(time_ruler(track, compact, self.selected_count(), cx))
+                    .child(self.chart(compact, cx))
+                    .when(
+                        track.visible.range != (0..track.audio.info().frames),
+                        |el| el.child(self.overview(track, compact, cx)),
+                    ),
+                None => el.child(self.placeholder(cx)),
             })
     }
 
@@ -283,7 +447,7 @@ impl Editor {
             .items_center()
             .px_2()
             .gap_2()
-            .child(label("Zoom"))
+            .when(!compact, |el| el.child(label("Zoom")))
             .child(
                 div()
                     .flex()
@@ -302,6 +466,15 @@ impl Editor {
                                 editor.zoom(2.0, 0.5, cx);
                             },
                         )),
+                    )
+                    .child(
+                        button(
+                            "focus-selection",
+                            Icon::Focus,
+                            !self.is_busy() && track.selection.is_some(),
+                            false,
+                        )
+                        .on_click(cx.listener(|e, _, _, cx| e.focus_selection(cx))),
                     )
                     .child(
                         button("fit", Icon::Fit, can_zoom_out, false).on_click(cx.listener(
@@ -327,53 +500,183 @@ impl Editor {
             })
     }
 
-    fn placeholder(&self) -> Div {
+    fn placeholder(&self, cx: &mut Context<Self>) -> Div {
+        let empty = self.project.is_some();
+        let ready = !self.is_busy();
         div()
-            .relative()
+            .flex_1()
             .flex()
             .flex_col()
-            .flex_1()
             .items_center()
             .justify_center()
-            .gap_2()
-            .overflow_hidden()
+            .gap_3()
             .bg(rgb(WELL))
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    |area, (), window, _| paint_grid(area, 4, window),
-                )
-                .absolute()
-                .inset_0(),
-            )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .size(px(36.))
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(PANEL))
-                    .child(signal(&[5., 9., 16., 21., 13., 7., 4.], 2., 2., MUTED)),
+                    .gap(px(3.))
+                    .children((-38i32..=38).map(|i| {
+                        let x = i as f32;
+                        let height = 3.
+                            + (1. - (x / 39.).abs()).powi(2)
+                                * (16. + 64. * (x * 1.72 + 0.9).sin().abs());
+                        div()
+                            .w(px(3.))
+                            .h(px(height))
+                            .rounded_full()
+                            .bg(rgb(ACCENT).opacity(1. - (x / 40.).abs()))
+                    })),
             )
             .child(
                 div()
-                    .text_size(px(18.))
-                    .line_height(px(22.))
+                    .mt_2()
+                    .text_size(px(23.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(if self.loading {
-                        "Reading audio…"
+                        "Preparing audio…"
+                    } else if empty {
+                        "Add audio to your project"
                     } else {
-                        "Open a project or audio file"
+                        "Drop audio here"
                     }),
             )
             .child(div().text_color(rgb(MUTED)).child(if self.loading {
-                "Preparing the waveform."
+                "Building waveforms"
+            } else if empty {
+                "Drop files to add them as separate lanes."
             } else {
-                "Choose Open or Import Audio from the File menu."
+                "Open a recording or a saved qwave project."
             }))
+            .when(!self.loading, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .mt_3()
+                        .child(
+                            pill(
+                                "open",
+                                if empty {
+                                    "Import audio   ⌘I"
+                                } else {
+                                    "Open file   ⌘O"
+                                },
+                                ready,
+                                true,
+                            )
+                            .h(px(36.))
+                            .on_click(cx.listener(
+                                move |editor, _, window, cx| {
+                                    if empty {
+                                        editor.import_audio(cx)
+                                    } else {
+                                        editor.choose_file(window, cx)
+                                    }
+                                },
+                            )),
+                        )
+                        .child(
+                            pill(
+                                "new",
+                                if empty {
+                                    "Add empty lane"
+                                } else {
+                                    "New project   ⌘N"
+                                },
+                                ready,
+                                false,
+                            )
+                            .h(px(36.))
+                            .on_click(cx.listener(
+                                move |editor, _, window, cx| {
+                                    if empty {
+                                        editor.add_lane(cx)
+                                    } else {
+                                        editor.new_project(window, cx)
+                                    }
+                                },
+                            )),
+                        ),
+                )
+            })
+    }
+
+    fn overview(&self, track: &Track, compact: bool, cx: &mut Context<Self>) -> Div {
+        let peaks = Rc::clone(&track.overview);
+        let total = track.audio.info().frames as f32;
+        let range = track.visible.range.clone();
+        let cursor = self.position.unwrap_or(track.cursor);
+        div()
+            .flex_none()
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .child(div().w(gutter(compact)).pl_3().child(label("Overview")))
+            .child(
+                div()
+                    .flex_1()
+                    .relative()
+                    .h_full()
+                    .overflow_hidden()
+                    .cursor_crosshair()
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |area, _, window, _| {
+                                let width = f32::from(area.size.width);
+                                let height = f32::from(area.size.height);
+                                let x = |frame: u64| width * frame as f32 / total;
+                                let mut bar = |left: f32, w: f32, h: f32, color: gpui::Hsla| {
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            area.origin + point(px(left), px((height - h) / 2.)),
+                                            size(px(w), px(h)),
+                                        ),
+                                        color,
+                                    ));
+                                };
+                                let step = width / peaks.len().max(1) as f32;
+                                for (i, p) in peaks.iter().enumerate() {
+                                    bar(
+                                        i as f32 * step,
+                                        step.max(1.),
+                                        (p.min.abs().max(p.max.abs()).min(1.) * 23.).max(1.),
+                                        rgb(SECONDARY).into(),
+                                    );
+                                }
+                                bar(
+                                    x(range.start),
+                                    (x(range.end) - x(range.start)).max(2.),
+                                    height,
+                                    rgb(ACCENT).opacity(0.25).into(),
+                                );
+                                for edge in [range.start, range.end] {
+                                    bar(x(edge).min(width - 1.), 1., height, rgb(ACCENT).into());
+                                }
+                                bar(x(cursor), 1., height, rgb(INK).into());
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|editor, event: &MouseDownEvent, _, cx| {
+                            if let Some(track) = &editor.track {
+                                let frames = track.audio.info().frames;
+                                let center = (editor.chart_fraction(event.position.x)
+                                    * frames as f64)
+                                    .round() as u64;
+                                let span = track.requested.end - track.requested.start;
+                                let start = center.saturating_sub(span / 2).min(frames - span);
+                                editor.view(start..start + span, cx);
+                            }
+                        }),
+                    ),
+            )
     }
 
     fn chart(&self, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -445,7 +748,7 @@ impl Editor {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(format!("Minimized lanes · {count}"))
                                 .child(div().flex_1())
-                                .child(label("Included in mix")),
+                                .child(label("Restore to adjust mix")),
                         )
                         .child(lanes(true)),
                 )
@@ -462,18 +765,34 @@ impl Editor {
         let id = lane.id;
         let selected = lane.selected;
         let collapsed = lane.collapsed;
-        let height = row_height(collapsed);
+        let height = if collapsed {
+            row_height(true)
+        } else {
+            self.lane_height
+        };
         let bounds = Rc::clone(&self.chart_bounds);
         let waveform = Rc::clone(&track.visible);
         let cache = self.wave_cache.borrow_mut().entry(id).or_default().clone();
         let timing = Rc::clone(&self.timing);
         let timing_rows = Rc::clone(&self.timing_rows);
         let timing_ready = !self.loading;
-        let selection = track.selection.clone();
+        let selection = track.selection.clone().filter(|_| selected);
+        let audible = !lane.muted && (lane.solo || !project.tracks().iter().any(|l| l.solo));
         let cursor = track.cursor;
         let position = self.position;
         let ticks = ruler_ticks(&waveform.range, track.audio.info().sample_rate, compact);
         let name = lane.name.clone();
+        let route = if lane.is_centered() {
+            "Mono".to_string()
+        } else if project.output_channels() == 2 {
+            if lane.output_channel == 0 {
+                "Left".into()
+            } else {
+                "Right".into()
+            }
+        } else {
+            format!("Out {}", lane.output_channel + 1)
+        };
         let select = div()
             .id(("select-lane", id))
             .cursor_pointer()
@@ -488,7 +807,12 @@ impl Editor {
                     .rounded_full()
                     .bg(lane_color(id as usize)),
             )
-            .child(div().truncate().child(name))
+            .child(
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
+            )
             .on_click(cx.listener(move |editor, event: &ClickEvent, _, cx| {
                 editor.lane_action(
                     id,
@@ -518,36 +842,233 @@ impl Editor {
                 editor.lane_action(id, "remove", false, cx)
             },
         ));
+        let control = |action: &'static str, text: &'static str, on: bool, tint: u32| {
+            div()
+                .id((action, id))
+                .role(gpui::Role::Button)
+                .aria_label(action)
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(30.))
+                .h(px(23.))
+                .rounded_md()
+                .bg(rgb(if on { tint } else { CONTROL }))
+                .text_color(rgb(if on { BACKGROUND } else { MUTED }))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(11.))
+                .child(text)
+                .when(ready, |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.border_1().border_color(rgb(MUTED)))
+                        .on_click(cx.listener(move |editor, _, window, cx| {
+                            editor.focus.focus(window, cx);
+                            editor.lane_action(id, action, false, cx)
+                        }))
+                })
+        };
         let header = div()
             .w(gutter(compact))
             .flex_none()
             .flex()
+            .flex_col()
+            .justify_center()
+            .gap_2()
+            .px_2()
+            .border_l_2()
+            .border_color(if selected {
+                lane_color(id as usize)
+            } else {
+                rgb(BORDER).into()
+            })
+            .bg(rgb(if selected { 0x202830 } else { PANEL }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(select.flex_1())
+                    .when(collapsed && lane.muted, |el| {
+                        el.child(label("M").text_color(rgb(0xff9b8a)))
+                    })
+                    .when(collapsed && lane.solo, |el| {
+                        el.child(label("S").text_color(rgb(0xffd079)))
+                    })
+                    .child(toggle)
+                    .child(remove),
+            )
+            .when(!collapsed, |el| {
+                el.child(mono().text_color(rgb(MUTED)).child(format!(
+                    "{}  ·  {}",
+                    route,
+                    timecode(lane.audio.info().frames, project.sample_rate())
+                )))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(control("mute", "M", lane.muted, 0xff9b8a))
+                        .child(control("solo", "S", lane.solo, 0xffd079))
+                        .child(div().flex_1())
+                        .when(!audible, |el| el.child(label("Muted"))),
+                )
+            });
+        let wave = canvas(
+            move |area, _, _| bounds.set(area),
+            move |area, (), window, _| {
+                paint_waveform(
+                    area,
+                    &waveform,
+                    &cache,
+                    selection,
+                    cursor,
+                    position,
+                    &ticks,
+                    index,
+                    id as usize,
+                    audible,
+                    window,
+                );
+                // Endpoint: first nonempty lane canvas painted after the input was chosen.
+                if timing_ready
+                    && area.size.width > px(0.)
+                    && area.size.height > px(0.)
+                    && waveform
+                        .peaks
+                        .get(index)
+                        .is_some_and(|peaks| !peaks.is_empty())
+                    && let Some(start) = timing.take()
+                {
+                    eprintln!(
+                        "qwave timing: first waveform lane draw: {:.1} ms; row builds: {}",
+                        start.elapsed().as_secs_f64() * 1000.,
+                        timing_rows.get()
+                    );
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
+        let chart = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .cursor_crosshair()
+            .child(wave)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |editor, event: &MouseDownEvent, window, cx| {
+                    if editor.is_busy() {
+                        return;
+                    }
+                    editor.focus.focus(window, cx);
+                    if !selected {
+                        editor.lane_action(id, "select", false, cx);
+                    }
+                    if event.click_count == 2 {
+                        editor.drag_anchor = None;
+                        editor.select_all(cx);
+                        return;
+                    }
+                    editor.begin_selection(event.position.x, event.modifiers.shift, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(|editor, event: &MouseMoveEvent, _, cx| {
+                if event.dragging() {
+                    editor.select_to(event.position.x, cx);
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(end_selection))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(end_selection))
+            .on_scroll(cx.listener(|editor, event: &ScrollEvent, _, cx| {
+                let delta = event.delta.pixel_delta(px(28.));
+                let x = if event.modifiers.shift && delta.x == px(0.) {
+                    delta.y
+                } else {
+                    delta.x
+                };
+                if x != px(0.)
+                    && (event.modifiers.shift || delta.x.abs() > delta.y.abs())
+                    && editor.pan(x, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_pinch(cx.listener(|editor, event: &PinchEvent, _, cx| {
+                editor.zoom(
+                    (1.0 + f64::from(event.delta)).clamp(0.5, 2.0),
+                    editor.chart_fraction(event.position.x),
+                    cx,
+                );
+            }));
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .flex_none()
+                .h(px(height))
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .child(header)
+                .child(chart),
+        )
+    }
+
+    fn meter(&self, compact: bool) -> Div {
+        let Some(track) = &self.track else {
+            return div();
+        };
+        let info = track.audio.info();
+        let range = if let Some(pos) = self.position {
+            pos.saturating_sub(u64::from(info.sample_rate) / 25)..pos.max(1).min(info.frames)
+        } else {
+            0..info.frames
+        };
+        let peak = track
+            .audio
+            .waveform(range, 1)
+            .ok()
+            .and_then(|v| v.first().copied())
+            .map_or(0., |p| p.max.abs().max(p.min.abs()));
+        let db = 20. * peak.log10();
+        let color = if peak > 1. {
+            0xff8679
+        } else if db > -3. {
+            0xffce80
+        } else {
+            ACCENT
+        };
+        div()
+            .flex()
             .items_center()
-            .gap_1()
-            .px_1()
-            .bg(rgb(if selected { 0x343434 } else { PANEL }))
-            .child(select.flex_1())
-            .child(toggle)
-            .child(remove);
-        let row = div().w_full().flex().flex_none().h(px(height)).border_b_1().border_color(rgb(BORDER))
-                    .child(header)
-                    .child(div().relative().flex_1().min_w_0().overflow_hidden().cursor_crosshair()
-                        .child(canvas(move |area, _, _| bounds.set(area), move |area, (), window, _| {
-                            paint_waveform(area, &waveform, &cache, selection, cursor, position, &ticks, index, id as usize, window);
-                            // Endpoint: first nonempty lane canvas painted after the input was chosen.
-                            if timing_ready && area.size.width > px(0.) && area.size.height > px(0.) && waveform.peaks.get(index).is_some_and(|peaks| !peaks.is_empty()) && let Some(start) = timing.take() {
-                                eprintln!("qwave timing: first waveform lane draw: {:.1} ms; row builds: {}", start.elapsed().as_secs_f64() * 1000., timing_rows.get());
-                            }
-                        }).absolute().inset_0())
-                        .on_mouse_down(MouseButton::Left, cx.listener(|editor, event: &MouseDownEvent, window, cx| {
-                            if !editor.is_busy() { editor.focus.focus(window, cx); editor.drag_anchor = if event.modifiers.shift { editor.track.as_ref().map(|t| t.cursor) } else { editor.frame_at(event.position.x) }; editor.select_to(event.position.x, cx); }
-                        }))
-                        .on_mouse_move(cx.listener(|editor, event: &MouseMoveEvent, _, cx| { if event.dragging() { editor.select_to(event.position.x, cx); } }))
-                        .on_mouse_up(MouseButton::Left, cx.listener(end_selection))
-                        .on_mouse_up_out(MouseButton::Left, cx.listener(end_selection))
-                        .on_scroll(cx.listener(|editor, event: &ScrollEvent, _, cx| { let delta = event.delta.pixel_delta(px(28.)); let x = if event.modifiers.shift && delta.x == px(0.) { delta.y } else { delta.x }; if x != px(0.) && (event.modifiers.shift || delta.x.abs() > delta.y.abs()) && editor.pan(x, cx) { cx.stop_propagation(); } }))
-                        .on_pinch(cx.listener(|editor, event: &PinchEvent, _, cx| { editor.zoom((1.0 + f64::from(event.delta)).clamp(0.5, 2.0), editor.chart_fraction(event.position.x), cx); })));
-        Some(row)
+            .gap_2()
+            .mr_3()
+            .when(!compact, |el| el.child(label("Peak")))
+            .child(
+                div()
+                    .w(px(if compact { 58. } else { 116. }))
+                    .h(px(5.))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(rgb(CONTROL_EDGE))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(((db + 60.) / 60.).clamp(0., 1.)))
+                            .bg(rgb(color)),
+                    ),
+            )
+            .child(
+                mono()
+                    .min_w(px(75.))
+                    .text_color(rgb(color))
+                    .child(if peak > 0. {
+                        format!("{db:+.1} dBFS")
+                    } else {
+                        "−∞ dBFS".into()
+                    }),
+            )
     }
 
     fn transport(&self, track: Option<&Track>, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -596,7 +1117,7 @@ impl Editor {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .h(px(46.))
+                    .h(px(62.))
                     .px_3()
                     .bg(rgb(PANEL))
                     .child(
@@ -605,11 +1126,29 @@ impl Editor {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .child(
+                                button("rewind", Icon::Start, playable, false)
+                                    .on_click(cx.listener(|e, _, _, cx| e.navigate(true, cx))),
+                            )
                             .child(button("play", play_label, playable, true).on_click(
                                 cx.listener(|editor, _: &ClickEvent, _, cx| {
                                     editor.toggle_playback(cx)
                                 }),
                             ))
+                            .child(
+                                button("loop", Icon::Loop, true, false)
+                                    .on_click(
+                                        cx.listener(|editor, _, _, cx| editor.toggle_loop(cx)),
+                                    )
+                                    .when(
+                                        self.repeat.load(std::sync::atomic::Ordering::Relaxed),
+                                        |el| {
+                                            el.bg(rgb(0x235449))
+                                                .border_1()
+                                                .border_color(rgb(ACCENT))
+                                        },
+                                    ),
+                            )
                             .when(track.is_some() && !compact, |el| el.child(keycap("Space"))),
                     )
                     .child(
@@ -621,9 +1160,15 @@ impl Editor {
                             .pl_3()
                             .border_l_1()
                             .border_color(rgb(BORDER))
-                            .child(mono().text_color(rgb(INK)).child(position))
+                            .child(
+                                mono()
+                                    .text_size(px(17.))
+                                    .line_height(px(22.))
+                                    .text_color(rgb(ACCENT))
+                                    .child(position),
+                            )
                             .child(mono().text_color(rgb(SECONDARY)).child("/"))
-                            .child(mono().text_color(rgb(MUTED)).child(duration)),
+                            .child(mono().text_size(px(13.)).child(duration)),
                     )
                     .child(div().flex_1())
                     .child(
@@ -632,12 +1177,17 @@ impl Editor {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().size(px(6.)).rounded_full().bg(rgb(if self.playing {
-                                INK
-                            } else {
-                                SECONDARY
-                            })))
-                            .child(label(status)),
+                            .child(self.meter(compact))
+                            .when(!compact, |el| {
+                                el.child(
+                                    div().size(px(6.)).rounded_full().bg(rgb(if self.playing {
+                                        ACCENT
+                                    } else {
+                                        SECONDARY
+                                    })),
+                                )
+                                .child(label(status))
+                            }),
                     ),
             )
             .child(
@@ -655,11 +1205,14 @@ impl Editor {
                             .text_size(px(11.))
                             .text_color(rgb(MUTED))
                             .truncate()
-                            .child(if let Some(notice) = &self.notice {
+                            .child(if self.is_busy() {
+                                status.to_owned()
+                            } else if let Some(notice) = &self.notice {
                                 notice.clone()
                             } else if let Some(range) = selection {
                                 format!(
-                                    "Selection  {} → {}  ·  {} frames",
+                                    "{} selected   ·   {} → {}   ·   {} frames",
+                                    timecode(range.end - range.start, sample_rate),
                                     timecode(range.start, sample_rate),
                                     timecode(range.end, sample_rate),
                                     range.end - range.start
@@ -670,7 +1223,7 @@ impl Editor {
                                 "Audio project".into()
                             }),
                     )
-                    .when(!compact || track.is_some(), |el| {
+                    .when(!compact, |el| {
                         el.child(
                             div()
                                 .flex_none()
@@ -770,6 +1323,31 @@ impl ActionButton {
     }
 }
 
+fn pill(id: &'static str, text: &'static str, enabled: bool, primary: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(text)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .h(px(28.))
+        .px_3()
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .bg(rgb(if primary { ACCENT } else { CONTROL }))
+        .text_color(rgb(if primary { BACKGROUND } else { INK }))
+        .when(enabled, |el| {
+            el.cursor_pointer()
+                .tab_index(0)
+                .hover(move |s| s.bg(rgb(if primary { 0xa1ffdd } else { 0x323944 })))
+        })
+        .when(!enabled, |el| el.opacity(0.45))
+        .child(text)
+}
+
 fn button(
     id: impl Into<gpui::ElementId>,
     icon: Icon,
@@ -816,32 +1394,25 @@ fn button(
                     INK
                 })),
         )
-        .when(!enabled, |el| {
-            el.border_color(rgb(BORDER))
-                .bg(rgb(PANEL))
-                .text_color(rgb(SECONDARY))
-        })
+        .when(!enabled, |el| el.opacity(0.48))
         .when(enabled && primary, |el| {
             el.cursor_pointer()
-                .border_color(rgb(INK))
-                .bg(rgb(INK))
-                .text_color(rgb(BACKGROUND))
-                .hover(|style| style.bg(rgb(0xdcdcdc)).border_color(rgb(0xdcdcdc)))
-                .active(|style| style.bg(rgb(0xc5c5c5)).border_color(rgb(0xc5c5c5)))
+                .size(px(38.))
+                .rounded_full()
+                .bg(rgb(ACCENT))
+                .hover(|s| s.bg(rgb(0xa1ffdd)))
         })
         .when(enabled && !primary, |el| {
             el.cursor_pointer()
-                .border_color(rgb(CONTROL_EDGE))
-                .bg(rgb(CONTROL))
-                .hover(|style| style.bg(rgb(0x333333)).border_color(rgb(MUTED)))
-                .active(|style| style.bg(rgb(0x3e3e3e)))
+                .hover(|s| s.bg(rgb(0x323944)))
+                .active(|s| s.bg(rgb(CONTROL_EDGE)))
         });
     ActionButton { element, enabled }
 }
 
 fn lane_color(channel: usize) -> gpui::Hsla {
     const COLORS: [u32; 12] = [
-        0x73ddfc, 0xffae85, 0xc3a3ff, 0xa2e993, 0xf9a8d4, 0xf3d573, 0x67e6c6, 0x91aaff, 0xff9595,
+        0x73ddfc, 0x6fe3c0, 0x84b9ff, 0xa2e993, 0xf9a8d4, 0xf3d573, 0x67e6c6, 0x91aaff, 0xff9595,
         0xd5e77b, 0xd0bda8, 0xe7a6fa,
     ];
     COLORS.get(channel).map_or_else(
@@ -901,7 +1472,7 @@ fn ruler_ticks(range: &Range<u64>, rate: u32, compact: bool) -> Vec<Tick> {
         .collect()
 }
 
-fn time_ruler(track: &Track, compact: bool) -> Div {
+fn time_ruler(track: &Track, compact: bool, count: usize, cx: &mut Context<Editor>) -> Div {
     let range = &track.visible.range;
     let rate = track.audio.info().sample_rate;
     div()
@@ -910,7 +1481,7 @@ fn time_ruler(track: &Track, compact: bool) -> Div {
         .h(px(30.))
         .border_b_1()
         .border_color(rgb(BORDER))
-        .bg(rgb(0x161616))
+        .bg(rgb(0x171b21))
         .child(
             div()
                 .w(gutter(compact))
@@ -920,13 +1491,14 @@ fn time_ruler(track: &Track, compact: bool) -> Div {
                 .pl_3()
                 .border_r_1()
                 .border_color(rgb(BORDER))
-                .child(mono().text_color(rgb(MUTED)).child(
-                    if range.end - range.start < u64::from(rate) * 12 / 1000 {
-                        "FRAME"
-                    } else {
-                        "TIME"
-                    },
-                )),
+                .child(
+                    mono()
+                        .text_color(rgb(if count > 0 { ACCENT } else { MUTED }))
+                        .child(format!(
+                            "{count} {} selected",
+                            if count == 1 { "lane" } else { "lanes" }
+                        )),
+                ),
         )
         .child(
             div()
@@ -934,6 +1506,17 @@ fn time_ruler(track: &Track, compact: bool) -> Div {
                 .flex_1()
                 .overflow_hidden()
                 .h_full()
+                .cursor_crosshair()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|e, event: &MouseDownEvent, _, cx| {
+                        if !e.is_busy() {
+                            e.drag_anchor = e.frame_at(event.position.x);
+                            e.select_to(event.position.x, cx);
+                            e.drag_anchor = None;
+                        }
+                    }),
+                )
                 .children(ruler_ticks(range, rate, compact).into_iter().map(|tick| {
                     div()
                         .absolute()
@@ -992,34 +1575,6 @@ fn end_selection(
 ) {
     editor.select_to(event.position.x, cx);
     editor.drag_anchor = None;
-}
-
-fn paint_grid(area: Bounds<Pixels>, divisions: usize, window: &mut Window) {
-    let width = f32::from(area.size.width);
-    let height = f32::from(area.size.height);
-    for line in 1..divisions * 2 {
-        let color = if line % 2 == 0 { 0x2a2a2a } else { 0x1e1e1e };
-        window.paint_quad(fill(
-            Bounds::new(
-                area.origin
-                    + point(
-                        px((width * line as f32 / (2 * divisions) as f32).floor()),
-                        px(0.),
-                    ),
-                size(px(1.), px(height)),
-            ),
-            rgb(color),
-        ));
-    }
-    for line in [0.25, 0.75] {
-        window.paint_quad(fill(
-            Bounds::new(
-                area.origin + point(px(0.), px((height * line).floor())),
-                size(px(width), px(1.)),
-            ),
-            rgb(0x202020),
-        ));
-    }
 }
 
 #[derive(Default)]
@@ -1106,6 +1661,7 @@ fn paint_waveform(
     ticks: &[Tick],
     lane_index: usize,
     color_key: usize,
+    audible: bool,
     window: &mut Window,
 ) {
     let width = f32::from(area.size.width);
@@ -1144,14 +1700,23 @@ fn paint_waveform(
     for (channel, lane_cache) in cache.lanes.iter_mut().enumerate().take(last).skip(first) {
         let top = channel as f32 * lane_height;
         let mid = top + lane_height * 0.5;
-        let color = lane_color(color_key);
+        let color = if audible {
+            lane_color(color_key)
+        } else {
+            rgb(0x536070).into()
+        };
         draw(
             window,
             0.,
             top,
             width,
             lane_height,
-            rgb(if channel % 2 == 0 { 0x111111 } else { 0x151515 }).into(),
+            rgb(if lane_index.is_multiple_of(2) {
+                0x13181e
+            } else {
+                0x12161c
+            })
+            .into(),
         );
         if let Some(band) = &band {
             draw(
@@ -1160,7 +1725,7 @@ fn paint_waveform(
                 top,
                 band.end - band.start,
                 lane_height,
-                rgb(0x2d3034).into(),
+                rgb(0x21403c).into(),
             );
         }
         for tick in ticks {
@@ -1171,9 +1736,9 @@ fn paint_waveform(
                 1.,
                 lane_height,
                 rgb(if tick.label.is_some() {
-                    0x333333
+                    0x303942
                 } else {
-                    0x252525
+                    0x1d242c
                 })
                 .into(),
             );
@@ -1188,15 +1753,15 @@ fn paint_waveform(
             rgb(BORDER).into(),
         );
         let paths = lane_cache.get_or_insert_with(|| {
-            lane_paths(area, &waveform.peaks[lane_index], mid, lane_height * 0.40)
+            lane_paths(area, &waveform.peaks[lane_index], mid, lane_height * 0.45)
         });
         if let Some(path) = &paths.envelope {
             window.paint_path(
                 path.clone(),
                 linear_gradient(
                     90.,
-                    linear_color_stop(color.opacity(0.62), 0.),
-                    linear_color_stop(color.opacity(0.32), 1.),
+                    linear_color_stop(color.opacity(0.83), 0.),
+                    linear_color_stop(color.opacity(0.47), 1.),
                 ),
             );
         }
@@ -1209,13 +1774,14 @@ fn paint_waveform(
     }
     if let Some(band) = band {
         for edge in [band.start, band.end] {
+            draw(window, (edge - 3.).max(0.), 0., 6., 7., rgb(ACCENT).into());
             draw(
                 window,
                 edge.min((width - 1.).max(0.)),
                 0.,
                 1.,
                 height,
-                rgb(0xb8b8b8).into(),
+                rgb(ACCENT).into(),
             );
         }
         draw(
@@ -1224,7 +1790,7 @@ fn paint_waveform(
             0.,
             band.end - band.start,
             2.,
-            rgb(0xd2d2d2).into(),
+            rgb(ACCENT).into(),
         );
     } else if view.contains(&cursor) || cursor == view.end && !view.is_empty() {
         draw(
@@ -1233,7 +1799,7 @@ fn paint_waveform(
             0.,
             1.,
             height,
-            rgb(0x929292).into(),
+            rgb(0xe0e7f2).into(),
         );
     }
     if let Some(frame) = position.filter(|frame| *frame >= view.start && *frame <= view.end) {

@@ -32,7 +32,18 @@ actions!(
         SelectAllLanes,
         SilenceSelection,
         ExportWav,
+        ExportSelection,
+        FocusSelection,
+        FitTimeline,
+        Rewind,
+        ClearSelection,
+        FadeIn,
+        FadeOut,
+        Normalize,
+        GainDown,
+        GainUp,
         TogglePlayback,
+        ToggleLoop,
         CloseWindow,
         Quit,
         Cut,
@@ -79,6 +90,7 @@ fn project_peaks(project: &Project, range: Range<u64>) -> Result<Waveform, qwave
 struct Snapshot {
     audio: Arc<Audio>,
     visible: Rc<Waveform>,
+    overview: Rc<Vec<Peak>>,
     selection: Option<Range<u64>>,
     cursor: u64,
 }
@@ -112,6 +124,7 @@ enum Change {
     Delete,
     Trim,
     Silence,
+    Effect(&'static str),
 }
 
 // View indices only: waveform peaks, edits and the mixer use project order.
@@ -163,8 +176,10 @@ struct Editor {
     timing_rows: Rc<Cell<usize>>,
     project: Option<Project>,
     expanded: LaneList,
+    lane_height: f32,
     minimized: LaneList,
     project_path: Option<PathBuf>,
+    source_path: Option<PathBuf>,
     project_dirty: bool,
     project_undo: Vec<Project>,
     project_redo: Vec<Project>,
@@ -180,6 +195,7 @@ struct Editor {
     confirming: bool,
     notice: Option<String>,
     playing: bool,
+    repeat: Arc<std::sync::atomic::AtomicBool>,
     error: Option<String>,
     load_task: Option<Task<()>>,
     edit_task: Option<Task<()>>,
@@ -195,8 +211,10 @@ impl Editor {
             timing_rows: Rc::new(Cell::new(0)),
             project: None,
             expanded: LaneList::new(),
+            lane_height: view::row_height(false),
             minimized: LaneList::new(),
             project_path: None,
+            source_path: None,
             project_dirty: false,
             project_undo: Vec::new(),
             project_redo: Vec::new(),
@@ -212,6 +230,7 @@ impl Editor {
             confirming: false,
             notice: None,
             playing: false,
+            repeat: Arc::default(),
             error: None,
             load_task: None,
             edit_task: None,
@@ -242,7 +261,7 @@ impl Editor {
             root.on_action(cx.listener(|editor, _: &SaveProject, _, cx| editor.save_project(cx)))
         })
         .when(self.track.is_some(), |root| {
-            root.on_action(cx.listener(|editor, _: &ExportWav, _, cx| editor.export(cx)))
+            root.on_action(cx.listener(|editor, _: &ExportWav, _, cx| editor.export(false, cx)))
         })
     }
 
@@ -282,6 +301,7 @@ impl Editor {
                     editor.stop();
                     editor.track = None;
                     editor.project_path = None;
+                    editor.source_path = None;
                     editor.project_dirty = false;
                     editor.project_undo.clear();
                     editor.project_redo.clear();
@@ -442,16 +462,18 @@ impl Editor {
                 project.select(&ids)?;
                 project
             };
-            Ok::<_, qwave::AudioError>((project, is_project.then_some(path)))
+            Ok::<_, qwave::AudioError>((project, is_project, path))
         });
         self.load_task = Some(cx.spawn(async move |editor, cx| {
             let result = job.await;
             let _ = editor.update(cx, |editor, cx| {
                 editor.loading = false;
                 match result {
-                    Ok((project, path)) => {
-                        editor.project_dirty = path.is_none();
-                        editor.project_path = path;
+                    Ok((project, is_project, path)) => {
+                        editor.notice = None;
+                        editor.project_dirty = !is_project;
+                        editor.source_path = (!is_project).then(|| path.clone());
+                        editor.project_path = is_project.then_some(path);
                         editor.project_undo.clear();
                         editor.project_redo.clear();
                         editor.track = None;
@@ -506,6 +528,7 @@ impl Editor {
         let path = self
             .project_path
             .clone()
+            .or_else(|| self.source_path.clone())
             .unwrap_or_else(|| PathBuf::from("Untitled.qwave"));
         let job = cx.background_executor().spawn(async move {
             let audio = project.mix()?;
@@ -529,14 +552,19 @@ impl Editor {
                     (0..frames, 0, None)
                 };
             let visible = project_peaks(&project, range)?;
-            Ok::<_, qwave::AudioError>((audio, visible, cursor, selection))
+            let overview = if frames > 0 {
+                audio.waveform(0..frames, 512)?
+            } else {
+                vec![]
+            };
+            Ok::<_, qwave::AudioError>((audio, visible, cursor, selection, overview))
         });
         self.load_task = Some(cx.spawn(async move |editor, cx| {
             let result = job.await;
             let _ = editor.update(cx, |editor, cx| {
                 editor.loading = false;
                 match result {
-                    Ok((audio, visible, cursor, selection)) => {
+                    Ok((audio, visible, cursor, selection, overview)) => {
                         if visible.peaks.iter().all(Vec::is_empty) {
                             editor.timing.set(None);
                         }
@@ -552,6 +580,7 @@ impl Editor {
                             state: Snapshot {
                                 audio: Arc::new(audio),
                                 visible: Rc::new(visible),
+                                overview: Rc::new(overview),
                                 selection,
                                 cursor,
                             },
@@ -586,44 +615,7 @@ impl Editor {
                 editor.confirming = false;
                 match result {
                     Ok(Ok(Some(paths))) if !paths.is_empty() => {
-                        editor.start_timing();
-                        editor.loading = true;
-                        let old = editor.project.clone();
-                        let job = cx.background_executor().spawn(async move {
-                            let mut project = old;
-                            let mut imported = Vec::new();
-                            for path in paths {
-                                let audio = formats::open(&path)?;
-                                if project.is_none() {
-                                    project = Some(Project::new(audio.info().sample_rate)?);
-                                }
-                                imported.extend(project.as_mut().unwrap().import(
-                                    &path.file_stem().unwrap_or_default().to_string_lossy(),
-                                    &audio,
-                                )?);
-                            }
-                            let mut project = project.unwrap();
-                            project.select(&imported)?;
-                            Ok::<_, qwave::AudioError>(project)
-                        });
-                        editor.load_task = Some(cx.spawn(async move |editor, cx| {
-                            let result = job.await;
-                            let _ = editor.update(cx, |editor, cx| {
-                                editor.loading = false;
-                                match result {
-                                    Ok(project) => {
-                                        editor.remember_project();
-                                        editor.project_dirty = true;
-                                        editor.install_project(project, cx);
-                                    }
-                                    Err(err) => {
-                                        editor.timing.set(None);
-                                        editor.error = Some(err.to_string());
-                                    }
-                                }
-                                cx.notify();
-                            });
-                        }));
+                        editor.import_paths(paths, cx);
                     }
                     Ok(Err(err)) => editor.error = Some(err.to_string()),
                     _ => {}
@@ -635,6 +627,53 @@ impl Editor {
         cx.notify();
     }
 
+    fn import_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.is_busy() || paths.is_empty() {
+            return;
+        }
+        self.error = None;
+        self.notice = None;
+        self.start_timing();
+        self.loading = true;
+        let old = self.project.clone();
+        let job = cx.background_executor().spawn(async move {
+            let mut project = old;
+            let mut imported = Vec::new();
+            for path in paths {
+                let audio = formats::open(&path)?;
+                if project.is_none() {
+                    project = Some(Project::new(audio.info().sample_rate)?);
+                }
+                imported.extend(project.as_mut().unwrap().import(
+                    &path.file_stem().unwrap_or_default().to_string_lossy(),
+                    &audio,
+                )?);
+            }
+            let mut project = project.unwrap();
+            project.select(&imported)?;
+            Ok::<_, qwave::AudioError>(project)
+        });
+        self.load_task = Some(cx.spawn(async move |editor, cx| {
+            let result = job.await;
+            let _ = editor.update(cx, |editor, cx| {
+                editor.loading = false;
+                match result {
+                    Ok(project) => {
+                        editor.remember_project();
+                        editor.project_dirty = true;
+                        editor.install_project(project, cx);
+                    }
+                    Err(err) => {
+                        editor.timing.set(None);
+                        editor.error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+
+        cx.notify();
+    }
     fn start_timing(&self) {
         self.timing_rows.set(0);
         self.timing.set(
@@ -757,6 +796,13 @@ impl Editor {
                     .is_some_and(|l| l.collapsed);
                 project.collapse(&[id], !collapsed)
             }
+            "mute" | "solo" => {
+                let Some(lane) = project.tracks().iter().find(|l| l.id == id) else {
+                    return;
+                };
+                let solo = action == "solo";
+                project.set_monitor(&[id], solo, if solo { !lane.solo } else { !lane.muted })
+            }
             "remove" => project.remove(&[id]),
             _ => return,
         };
@@ -784,7 +830,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn export(&mut self, cx: &mut Context<Self>) {
+    fn export(&mut self, selected: bool, cx: &mut Context<Self>) {
         let Some(track) = self.track.as_ref().filter(|_| !self.is_busy()) else {
             return;
         };
@@ -794,7 +840,19 @@ impl Editor {
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         let stem = track.path.file_stem().unwrap_or_default().to_string_lossy();
-        let name = format!("{stem} - edit.wav");
+        let range = if selected {
+            let Some(range) = track.selection.clone() else {
+                return;
+            };
+            Some(range)
+        } else {
+            None
+        };
+        let name = if selected {
+            format!("{stem} - selection.wav")
+        } else {
+            format!("{stem} - mix.wav")
+        };
         let prompt = cx.prompt_for_new_path(directory, Some(&name));
         self.exporting = true;
         self.error = None;
@@ -808,7 +866,7 @@ impl Editor {
                         if path.extension().is_none() {
                             path.set_extension("wav");
                         }
-                        editor.export_to(path, cx);
+                        editor.export_to(path, range, cx);
                     }
                     Ok(Err(err)) => editor.error = Some(err.to_string()),
                     _ => {}
@@ -820,14 +878,19 @@ impl Editor {
         cx.notify();
     }
 
-    fn export_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    fn export_to(&mut self, path: PathBuf, range: Option<Range<u64>>, cx: &mut Context<Self>) {
         let Some(track) = self.track.as_ref().filter(|_| !self.is_busy()) else {
             return;
         };
         let audio = Arc::clone(&track.audio);
-        let job = cx
-            .background_executor()
-            .spawn(async move { formats::export(&audio, &path).map(|()| path) });
+        let job = cx.background_executor().spawn(async move {
+            if let Some(range) = range {
+                formats::export(&audio.copy(range)?, &path)?;
+            } else {
+                formats::export(&audio, &path)?;
+            }
+            Ok::<_, qwave::AudioError>(path)
+        });
         self.exporting = true;
         cx.spawn(async move |editor, cx| {
             let result = job.await;
@@ -879,6 +942,9 @@ impl Editor {
             return;
         };
         let clipboard = self.project_clipboard.clone();
+        let start = range.start;
+        self.error = None;
+        self.notice = None;
         self.editing = true;
         self.stop();
         let job = cx.background_executor().spawn(async move {
@@ -889,6 +955,7 @@ impl Editor {
             match change {
                 Change::Cut | Change::Delete => project.edit(&ids, "delete", range)?,
                 Change::Trim => project.edit(&ids, "trim", range)?,
+                Change::Effect(op) => project.edit(&ids, op, range)?,
                 Change::Silence => project.edit(&ids, "silence", range)?,
                 Change::Paste => {
                     let clip = clipboard
@@ -911,6 +978,34 @@ impl Editor {
                         if !matches!(change, Change::Copy) {
                             editor.remember_project();
                             editor.project_dirty = true;
+                            if let Some(track) = &mut editor.track {
+                                match change {
+                                    Change::Delete | Change::Cut => {
+                                        track.selection = None;
+                                        track.cursor = start;
+                                    }
+                                    Change::Trim => {
+                                        track.selection = None;
+                                        track.cursor = 0;
+                                        track.requested = 0..track.audio.info().frames;
+                                    }
+                                    Change::Paste => {
+                                        let length = editor
+                                            .project_clipboard
+                                            .as_ref()
+                                            .and_then(|clip| {
+                                                clip.tracks()
+                                                    .iter()
+                                                    .map(|lane| lane.audio.info().frames)
+                                                    .max()
+                                            })
+                                            .unwrap_or_default();
+                                        track.selection =
+                                            (length > 0).then_some(start..start + length);
+                                    }
+                                    _ => {}
+                                }
+                            }
                             editor.install_project(project, cx);
                         } else {
                             editor.notice = Some("Copied selection".into());
@@ -946,11 +1041,29 @@ impl Editor {
         }
     }
 
+    fn navigate(&mut self, rewind: bool, cx: &mut Context<Self>) {
+        if self.is_busy() {
+            return;
+        }
+        self.stop();
+        self.notice = None;
+        self.drag_anchor = None;
+        if let Some(track) = &mut self.track {
+            track.selection = None;
+            if rewind {
+                track.cursor = 0;
+                let width = track.requested.end - track.requested.start;
+                self.view(0..width, cx);
+            }
+        }
+        cx.notify();
+    }
     fn select_all(&mut self, cx: &mut Context<Self>) {
         if !self.is_busy()
             && let Some(track) = &mut self.track
         {
             let frames = track.audio.info().frames;
+            self.notice = None;
             track.cursor = 0;
             track.selection = (frames > 0).then_some(0..frames);
             cx.notify();
@@ -961,6 +1074,12 @@ impl Editor {
         self.play_task = None;
         self.playing = false;
         self.position = None;
+    }
+
+    fn toggle_loop(&mut self, cx: &mut Context<Self>) {
+        self.repeat
+            .fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+        cx.notify();
     }
 
     fn toggle_playback(&mut self, cx: &mut Context<Self>) {
@@ -986,9 +1105,10 @@ impl Editor {
         let start = range.start;
         let end = range.end;
         let sample_rate = f64::from(audio.info().sample_rate);
+        let repeat = self.repeat.clone();
         let start_playing = cx
             .background_executor()
-            .spawn(async move { audio.play(range) });
+            .spawn(async move { audio.play_with_loop(range, repeat) });
         let executor = cx.background_executor().clone();
         self.error = None;
         self.playing = true;
@@ -996,7 +1116,13 @@ impl Editor {
             let result = async {
                 let mut playback = start_playing.await?;
                 while !playback.is_finished()? {
-                    let frame = start + (playback.position().as_secs_f64() * sample_rate) as u64;
+                    let elapsed = (playback.position().as_secs_f64() * sample_rate) as u64;
+                    let frame = start
+                        + if elapsed >= end - start && !playback.is_draining() {
+                            elapsed % (end - start)
+                        } else {
+                            elapsed
+                        };
                     if editor
                         .update(cx, |editor, cx| {
                             editor.position = Some(frame.min(end));
@@ -1148,11 +1274,17 @@ fn main() {
 
         cx.set_window_appearance(Some(WindowAppearance::Dark));
         cx.bind_keys([
+            KeyBinding::new("cmd-alt-e", ExportSelection, None),
+            KeyBinding::new("cmd-0", FitTimeline, None),
+            KeyBinding::new("cmd-2", FocusSelection, None),
+            KeyBinding::new("enter", Rewind, None),
+            KeyBinding::new("escape", ClearSelection, None),
             KeyBinding::new("cmd-o", OpenWav, None),
             KeyBinding::new("cmd-n", NewProject, None),
             KeyBinding::new("cmd-shift-a", SelectAllLanes, None),
             KeyBinding::new("cmd-i", ImportAudio, None),
             KeyBinding::new("cmd-s", SaveProject, None),
+            KeyBinding::new("cmd-l", ToggleLoop, None),
             KeyBinding::new("space", TogglePlayback, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
             KeyBinding::new("cmd-q", Quit, None),
@@ -1189,8 +1321,25 @@ fn main() {
                 MenuItem::action("Add Empty Lane", AddLane),
                 MenuItem::action("Import Audio…", ImportAudio),
                 MenuItem::action("Export Mix…", ExportWav),
+                MenuItem::action("Export Selection…", ExportSelection),
                 MenuItem::separator(),
                 MenuItem::action("Close Window", CloseWindow),
+            ]),
+            Menu::new("Audio").items([
+                MenuItem::action("Fade In", FadeIn),
+                MenuItem::action("Fade Out", FadeOut),
+                MenuItem::action("Normalize to −1 dBFS", Normalize),
+                MenuItem::action("Gain −3 dB", GainDown),
+                MenuItem::action("Gain +3 dB", GainUp),
+            ]),
+            Menu::new("Timeline").items([
+                MenuItem::action("Play / Stop", TogglePlayback),
+                MenuItem::action("Loop Playback", ToggleLoop),
+                MenuItem::action("Return to Start", Rewind),
+                MenuItem::action("Clear Selection", ClearSelection),
+                MenuItem::separator(),
+                MenuItem::action("Zoom to Selection", FocusSelection),
+                MenuItem::action("Fit Timeline", FitTimeline),
             ]),
             Menu::new("Edit").items([
                 MenuItem::action("Undo", Undo),

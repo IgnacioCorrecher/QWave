@@ -18,6 +18,8 @@ pub struct Lane {
     pub audio: Arc<Audio>,
     pub selected: bool,
     pub collapsed: bool,
+    pub muted: bool,
+    pub solo: bool,
     /// Zero-based output channel. Mono lanes routed to a wider bus are centered.
     pub output_channel: u16,
     centered: bool,
@@ -49,6 +51,10 @@ struct LaneHeader {
     name: String,
     selected: bool,
     collapsed: bool,
+    #[serde(default)]
+    muted: bool,
+    #[serde(default)]
+    solo: bool,
     frames: u64,
     output_channel: u16,
     centered: bool,
@@ -90,6 +96,8 @@ impl Project {
             audio: Arc::new(audio),
             selected: false,
             collapsed: false,
+            muted: false,
+            solo: false,
             output_channel: 0,
             centered: true,
         });
@@ -144,6 +152,8 @@ impl Project {
                 audio: Arc::new(mono_audio),
                 selected: false,
                 collapsed: false,
+                muted: false,
+                solo: false,
                 output_channel: ch as u16,
                 centered: channels == 1,
             });
@@ -209,8 +219,39 @@ impl Project {
         }
         Ok(())
     }
+    pub fn set_monitor(
+        &mut self,
+        ids: &[u64],
+        solo: bool,
+        enabled: bool,
+    ) -> Result<(), AudioError> {
+        let indices = self.checked_indices(ids)?;
+        if indices.is_empty() {
+            return Err(error("choose at least one lane"));
+        }
+        for i in indices {
+            let lane = &mut self.tracks[i];
+            if solo {
+                lane.solo = enabled;
+            } else {
+                lane.muted = enabled;
+            }
+        }
+        Ok(())
+    }
+
     pub fn edit(&mut self, ids: &[u64], op: &str, range: Range<u64>) -> Result<(), AudioError> {
-        if !matches!(op, "trim" | "delete" | "silence") {
+        if !matches!(
+            op,
+            "trim"
+                | "delete"
+                | "silence"
+                | "fade-in"
+                | "fade-out"
+                | "normalize"
+                | "gain-up"
+                | "gain-down"
+        ) {
             return Err(error(format!("unknown edit operation: {op}")));
         }
         let indices = self.checked_indices(ids)?;
@@ -226,6 +267,26 @@ impl Project {
         if range.start >= range.end || range.end > timeline {
             return Err(AudioError::Range(timeline));
         }
+        // Use one gain for the whole group to preserve stereo balance.
+        let gain = match op {
+            "gain-down" => 10f64.powf(-3. / 20.),
+            "gain-up" => 10f64.powf(3. / 20.),
+            "normalize" => {
+                let peak = indices
+                    .iter()
+                    .flat_map(|&i| {
+                        let samples = &self.tracks[i].audio.samples;
+                        &samples[(range.start as usize).min(samples.len())
+                            ..(range.end as usize).min(samples.len())]
+                    })
+                    .fold(0f32, |peak, s| peak.max(s.abs()));
+                if peak == 0. {
+                    return Ok(());
+                }
+                10f64.powf(-1. / 20.) / f64::from(peak)
+            }
+            _ => 1.,
+        };
         let mut updated = Vec::new();
         updated
             .try_reserve_exact(indices.len())
@@ -256,7 +317,20 @@ impl Project {
                 }
                 _ => {
                     if start < end {
-                        Arc::new(silence(audio, start..end)?)
+                        let mut samples = audio.samples.as_ref().clone();
+                        let span = (range.end - range.start - 1).max(1) as f64;
+                        for (offset, sample) in
+                            samples[start as usize..end as usize].iter_mut().enumerate()
+                        {
+                            let factor = match op {
+                                "silence" => 0.,
+                                "fade-in" => offset as f64 / span,
+                                "fade-out" => 1. - offset as f64 / span,
+                                _ => gain,
+                            };
+                            *sample = (f64::from(*sample) * factor) as f32;
+                        }
+                        Arc::new(make_audio(samples, 1, self.sample_rate)?)
                     } else {
                         Arc::clone(audio)
                     }
@@ -308,6 +382,8 @@ impl Project {
                 audio: Arc::new(make_audio(samples, 1, self.sample_rate)?),
                 selected: source.selected,
                 collapsed: source.collapsed,
+                muted: false,
+                solo: false,
                 output_channel: source.output_channel,
                 centered: source.centered,
             });
@@ -395,7 +471,12 @@ impl Project {
             .try_reserve_exact(count)
             .map_err(|_| AudioError::TooLarge)?;
         samples.resize(count, 0.0f32);
-        for lane in &self.tracks {
+        let solo = self.tracks.iter().any(|lane| lane.solo);
+        for lane in self
+            .tracks
+            .iter()
+            .filter(|lane| !lane.muted && (!solo || lane.solo))
+        {
             let channels = usize::from(lane.audio.info.channels);
             for frame in 0..lane.audio.info.frames as usize {
                 for ch in 0..channels {
@@ -449,6 +530,8 @@ impl Project {
                 name: lane.name.clone(),
                 selected: lane.selected,
                 collapsed: lane.collapsed,
+                muted: lane.muted,
+                solo: lane.solo,
                 frames: samples.len() as u64,
                 output_channel: lane.output_channel,
                 centered: lane.centered,
@@ -577,6 +660,8 @@ impl Project {
                 name: lane.name,
                 selected: lane.selected,
                 collapsed: lane.collapsed,
+                muted: lane.muted,
+                solo: lane.solo,
                 audio: Arc::new(make_audio(samples, 1, header.sample_rate)?),
                 output_channel: lane.output_channel,
                 centered: lane.centered,
@@ -666,20 +751,47 @@ fn make_audio(samples: Vec<f32>, channels: u16, rate: u32) -> Result<Audio, Audi
         samples,
     ))
 }
-fn silence(audio: &Audio, range: Range<u64>) -> Result<Audio, AudioError> {
-    let mut samples = audio.samples.as_ref().clone();
-    let start = usize::try_from(range.start).map_err(|_| AudioError::TooLarge)?;
-    let end = usize::try_from(range.end).map_err(|_| AudioError::TooLarge)?;
-    if start >= end || end > samples.len() {
-        return Err(AudioError::Range(samples.len() as u64));
-    }
-    samples[start..end].fill(0.0);
-    make_audio(samples, audio.info().channels, audio.info().sample_rate)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn processing_keeps_shared_time_and_balance() {
+        let mut project = Project::new(48000).unwrap();
+        let ids = project
+            .import(
+                "pair",
+                &make_audio(vec![1., 0.5, 1., 0.5, 1., 0.5, 1., 0.5], 2, 48000).unwrap(),
+            )
+            .unwrap();
+        project.edit(&ids, "normalize", 1..4).unwrap();
+        let peak = 10f32.powf(-0.05);
+        assert!((project.tracks[0].audio.samples[1] - peak).abs() < 1e-6);
+        assert!((project.tracks[1].audio.samples[1] - peak / 2.).abs() < 1e-6);
+        project.edit(&ids[1..], "delete", 3..4).unwrap();
+        project.edit(&ids, "fade-in", 1..4).unwrap();
+        assert_eq!(project.tracks[0].audio.samples[0], 1.);
+        assert_eq!(project.tracks[0].audio.samples[1], 0.);
+        assert!((project.tracks[1].audio.samples[2] - peak / 4.).abs() < 1e-6);
+        project.edit(&ids, "fade-out", 0..4).unwrap();
+        assert_eq!(project.tracks[0].audio.samples[3], 0.);
+    }
+    #[test]
+    fn monitor_state_round_trips_and_mute_wins() {
+        let mut project = Project::new(48000).unwrap();
+        let ids = project
+            .import("pair", &make_audio(vec![1., 0.5], 2, 48000).unwrap())
+            .unwrap();
+        project.set_monitor(&ids[..1], true, true).unwrap();
+        assert_eq!(&**project.mix().unwrap().samples, &[1., 0.]);
+        project.set_monitor(&ids[..1], false, true).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mix.qwave");
+        project.save_new(&path).unwrap();
+        let mut loaded = Project::load(&path).unwrap();
+        assert_eq!(&**loaded.mix().unwrap().samples, &[0., 0.]);
+        loaded.set_monitor(&ids, true, false).unwrap();
+        assert_eq!(&**loaded.mix().unwrap().samples, &[0., 0.5]);
+    }
     fn stereo() -> Audio {
         let f = tempfile::NamedTempFile::new().unwrap();
         let mut w = hound::WavWriter::new(

@@ -15,6 +15,13 @@ macro_rules! icons {
 }
 
 icons! {
+    Import: ("Import Audio", "⌘I", "M3 8V5h7l2 3h9v12H3Z M9 14h6 M12 11v6"),
+    Save: ("Save Project", "⌘S", "M4 3h12l4 4v14H4z M8 3v6h7V3 M8 21v-8h8v8"),
+    Focus: ("Zoom to Selection","⌘2","M3 4v16 M21 4v16 M7 12h10 M10 9l-3 3 3 3 M14 9l3 3-3 3"),
+    Start: ("Return to Start","Return","M5 5v14 M19 5 9 12l10 7z"),
+    FadeIn: ("Fade In","","M3 19H21V5 M3 19Q15 19 21 5"),
+    FadeOut: ("Fade Out","","M21 19H3V5 M21 19Q9 19 3 5"),
+    Normalize: ("Normalize to −1 dBFS","","M3 4h18 M3 20h18 M4 11v2 M8 9v6 M12 7v10 M16 9v6 M20 11v2"),
     Undo: ("Undo", "⌘Z", "M9 4 4 9l5 5 M4 9h9a7 7 0 0 1 7 7v3"),
     Redo: ("Redo", "⇧⌘Z", "M15 4l5 5-5 5 M20 9h-9a7 7 0 0 0-7 7v3"),
     Cut: ("Cut", "⌘X", "M9 15 20 3 M9 9l11 12 M6 4a3 3 0 1 0 .1 0z M6 14a3 3 0 1 0 .1 0z"),
@@ -27,7 +34,8 @@ icons! {
     AllTime: ("Select All Time", "⌘A", "M3 4v16 M21 4v16 M6 12h12 M9 9l-3 3 3 3 M15 9l3 3-3 3"),
     ZoomOut: ("Zoom Out", "", "M10 3a7 7 0 1 0 .1 0z M15 15l6 6 M7 10h6"),
     ZoomIn: ("Zoom In", "", "M10 3a7 7 0 1 0 .1 0z M15 15l6 6 M7 10h6 M10 7v6"),
-    Fit: ("Fit Timeline", "", "M4 8V4h5 M15 4h5v4 M20 16v4h-5 M9 20H4v-4"),
+    Fit: ("Fit Timeline", "⌘0", "M4 8V4h5 M15 4h5v4 M20 16v4h-5 M9 20H4v-4"),
+    Loop: ("Loop Playback", "⌘L", "M16 3l4 4-4 4 M20 7H8a5 5 0 0 0-5 5 M8 21l-4-4 4-4 M4 17h12a5 5 0 0 0 5-5"),
     Play: ("Play", "Space", "M6 3l14 9-14 9z"),
     PlaySelection: ("Play Selection", "Space", "M7 5l11 7-11 7z M21 5v14"),
     Stop: ("Stop", "Space", "M5 5h14v14H5z"),

@@ -30,8 +30,20 @@ pub enum EditOp {
     Trim,
     Delete,
     Silence,
+    FadeIn,
+    FadeOut,
+    Normalize,
+    GainDown,
+    GainUp,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+pub enum MonitorMode {
+    Mute,
+    Unmute,
+    Solo,
+    Unsolo,
+}
 #[derive(Subcommand)]
 pub enum ProjectCommand {
     /// Create a new, empty project. Never overwrites.
@@ -75,6 +87,13 @@ pub enum ProjectCommand {
     /// Expand targeted lanes without changing audio.
     Expand {
         path: PathBuf,
+        #[command(flatten)]
+        targets: Targets,
+    },
+    /// Change which lanes feed playback and export.
+    Monitor {
+        path: PathBuf,
+        mode: MonitorMode,
         #[command(flatten)]
         targets: Targets,
     },
@@ -132,14 +151,22 @@ pub enum ProjectCommand {
         #[arg(long)]
         end_frame: Option<u64>,
     },
-    /// Audition the complete mix.
+    /// Audition the mix or a frame range.
     Play {
+        /// Repeat until interrupted.
+        #[arg(long = "loop")]
+        repeat: bool,
         path: PathBuf,
         #[command(flatten)]
         range: super::Frames,
     },
-    /// Render the complete mix to a new audio file.
-    Export { path: PathBuf, output: PathBuf },
+    /// Render the mix or a frame range to a new audio file.
+    Export {
+        path: PathBuf,
+        output: PathBuf,
+        #[command(flatten)]
+        range: super::Frames,
+    },
 }
 fn describe(p: &Project, operation: &str) -> Value {
     let tracks: Vec<_> = p
@@ -150,10 +177,12 @@ fn describe(p: &Project, operation: &str) -> Value {
                 "id": t.id,
                 "name": t.name,
                 "frames": t.audio.info().frames,
-            "output_channel": t.output_channel,
-            "centered": t.is_centered(),
+                "output_channel": t.output_channel,
+                "centered": t.is_centered(),
                 "selected": t.selected,
                 "collapsed": t.collapsed,
+                "muted": t.muted,
+                "solo": t.solo,
             })
         })
         .collect();
@@ -170,6 +199,7 @@ pub fn run(cmd: ProjectCommand) -> Result<Value, AudioError> {
         | Remove { path, .. }
         | Collapse { path, .. }
         | Expand { path, .. }
+        | Monitor { path, .. }
         | Edit { path, .. }
         | Waveform { path, .. }
         | Cut { path, .. }
@@ -223,6 +253,15 @@ pub fn run(cmd: ProjectCommand) -> Result<Value, AudioError> {
             p.collapse(&targets.resolve(&p), false)?;
             "project_expand"
         }
+        Monitor { targets, mode, .. } => {
+            use MonitorMode::*;
+            p.set_monitor(
+                &targets.resolve(&p),
+                matches!(mode, Solo | Unsolo),
+                matches!(mode, Mute | Solo),
+            )?;
+            "project_monitor"
+        }
         Edit {
             op,
             targets,
@@ -236,6 +275,11 @@ pub fn run(cmd: ProjectCommand) -> Result<Value, AudioError> {
                     EditOp::Trim => "trim",
                     EditOp::Delete => "delete",
                     EditOp::Silence => "silence",
+                    EditOp::FadeIn => "fade-in",
+                    EditOp::FadeOut => "fade-out",
+                    EditOp::Normalize => "normalize",
+                    EditOp::GainDown => "gain-down",
+                    EditOp::GainUp => "gain-up",
                 },
                 start_frame..end_frame,
             )?;
@@ -318,14 +362,20 @@ pub fn run(cmd: ProjectCommand) -> Result<Value, AudioError> {
             )?;
             "project_paste"
         }
-        Play { range, .. } => {
+        Play { range, repeat, .. } => {
             let mix = p.mix()?;
-            mix.play(mix.frame_range(range.start_frame, range.end_frame)?)?
-                .wait()?;
+            mix.play_with_loop(
+                mix.frame_range(range.start_frame, range.end_frame)?,
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(repeat)),
+            )?
+            .wait()?;
             return Ok(json!({"operation":"project_play","status":"completed"}));
         }
-        Export { output, .. } => {
-            let mix = p.mix()?;
+        Export { output, range, .. } => {
+            let mut mix = p.mix()?;
+            if range.start_frame != 0 || range.end_frame.is_some() {
+                mix = mix.copy(mix.frame_range(range.start_frame, range.end_frame)?)?;
+            }
             formats::export(&mix, &output)?;
             return Ok(json!({"operation":"project_export","output":output,"mix":mix.info()}));
         }

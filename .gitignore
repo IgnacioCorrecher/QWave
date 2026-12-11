@@ -1,2 +1,6 @@
 /target/
 .DS_Store
+*.private.md
+*.qwave
+*.dmg
+/opencode.jsonc

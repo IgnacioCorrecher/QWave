@@ -2,7 +2,10 @@ use std::{
     num::{NonZeroU16, NonZeroU32},
     ops::Range,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -411,6 +414,15 @@ impl Audio {
     }
 
     pub fn play(&self, range: Range<u64>) -> Result<Playback, AudioError> {
+        self.play_with_loop(range, Arc::new(AtomicBool::new(false)))
+    }
+
+    /// The audio source checks the loop switch at each range boundary.
+    pub fn play_with_loop(
+        &self,
+        range: Range<u64>,
+        repeat: Arc<AtomicBool>,
+    ) -> Result<Playback, AudioError> {
         let range = self.frame_range(range.start, Some(range.end))?;
         let channels = usize::from(self.channels.get());
         let error = Arc::new(Mutex::new(None));
@@ -425,6 +437,8 @@ impl Audio {
         let output_channels = self.channels.min(device.config().channel_count());
         player.append(AudioSource {
             samples: Arc::clone(&self.samples),
+            repeat,
+            start: range.start as usize * usize::from(output_channels.get()),
             position: range.start as usize * usize::from(output_channels.get()),
             end: range.end as usize * usize::from(output_channels.get()),
             input_channels: channels,
@@ -445,6 +459,8 @@ impl Audio {
 
 struct AudioSource {
     samples: Arc<Vec<f32>>,
+    repeat: Arc<AtomicBool>,
+    start: usize,
     position: usize,
     end: usize,
     input_channels: usize,
@@ -458,7 +474,10 @@ impl Iterator for AudioSource {
 
     fn next(&mut self) -> Option<f32> {
         if self.position == self.end {
-            return None;
+            if !self.repeat.load(Ordering::Relaxed) {
+                return None;
+            }
+            self.position = self.start;
         }
         let output_channels = usize::from(self.channels.get());
         let frame_start = self.position / output_channels * self.input_channels;
@@ -477,7 +496,7 @@ impl Iterator for AudioSource {
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         let remaining = self.end - self.position;
-        (remaining, Some(remaining))
+        (remaining, None)
     }
 }
 
@@ -495,7 +514,7 @@ impl Source for AudioSource {
     }
 
     fn total_duration(&self) -> Option<Duration> {
-        Some(self.duration)
+        (!self.repeat.load(Ordering::Relaxed)).then_some(self.duration)
     }
 }
 
@@ -510,6 +529,10 @@ pub struct Playback {
 impl Playback {
     pub fn position(&self) -> Duration {
         self.player.get_pos()
+    }
+
+    pub fn is_draining(&self) -> bool {
+        self.drained_at.is_some()
     }
 
     pub fn is_finished(&mut self) -> Result<bool, AudioError> {
@@ -627,6 +650,8 @@ mod tests {
         }
         let source = AudioSource {
             samples: Arc::clone(&audio.samples),
+            repeat: Arc::new(AtomicBool::new(false)),
+            start: 0,
             position: 0,
             end: 2,
             input_channels: 4,
@@ -642,6 +667,28 @@ mod tests {
         assert_eq!(result.samples, audio.samples);
     }
 
+    #[test]
+    fn loop_repeats_only_the_selected_frames_and_stops_at_boundary() {
+        let audio = stereo(5);
+        let repeat = Arc::new(AtomicBool::new(true));
+        let mut source = AudioSource {
+            samples: audio.samples.clone(),
+            repeat: repeat.clone(),
+            start: 2,
+            position: 2,
+            end: 6,
+            input_channels: 2,
+            channels: audio.channels,
+            sample_rate: audio.sample_rate,
+            duration: Duration::ZERO,
+        };
+        assert_eq!(
+            source.by_ref().take(6).collect::<Vec<_>>(),
+            [&audio.samples[2..6], &audio.samples[2..4]].concat()
+        );
+        repeat.store(false, Ordering::Relaxed);
+        assert_eq!(source.collect::<Vec<_>>(), audio.samples[4..6]);
+    }
     #[test]
     fn rejects_pasting_incompatible_channels_and_bounds() {
         let audio = stereo(5);

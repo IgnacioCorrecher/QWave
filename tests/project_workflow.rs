@@ -179,3 +179,41 @@ fn cuts_and_pastes_into_new_empty_lanes_without_changing_the_other_source_channe
         [0., 0., -0.0625, -0.125]
     );
 }
+
+#[test]
+fn export_range_respects_processing_and_solo() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fixture(dir, "source.wav", 0.125, -0.0625);
+    let ok = |args: &[&str]| invoke(dir, args, true);
+    let path = "session.qwave";
+    ok(&["create", path]);
+    ok(&["import", path, "source.wav"]);
+    ok(&[
+        "edit",
+        path,
+        "fade-in",
+        "--start-frame",
+        "1",
+        "--end-frame",
+        "4",
+    ]);
+    ok(&["monitor", path, "solo", "--track", "1"]);
+    let result = ok(&[
+        "export",
+        path,
+        "part.wav",
+        "--start-frame",
+        "2",
+        "--end-frame",
+        "4",
+    ]);
+    assert_eq!(result["mix"]["frames"], 2);
+    assert_eq!(samples(dir, "part.wav"), [0.1875, 0., 0.5, 0.]);
+    invoke(
+        dir,
+        &["export", path, "bad.wav", "--start-frame", "4"],
+        false,
+    );
+    assert!(!dir.join("bad.wav").exists());
+}
