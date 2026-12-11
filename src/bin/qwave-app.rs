@@ -114,12 +114,56 @@ enum Change {
     Silence,
 }
 
+// View indices only: waveform peaks, edits and the mixer use project order.
+struct LaneList {
+    indices: Vec<usize>,
+    state: ListState,
+}
+
+impl LaneList {
+    fn new() -> Self {
+        Self {
+            indices: Vec::new(),
+            state: ListState::new(0, ListAlignment::Top, px(100.)),
+        }
+    }
+
+    fn reset(&mut self, project: &Project, minimized: bool) {
+        self.indices = project
+            .tracks()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, lane)| (lane.collapsed == minimized).then_some(i))
+            .collect();
+        self.state
+            .reset_with_uniform_height(self.indices.len(), px(view::row_height(minimized)));
+    }
+
+    fn move_to(&mut self, dest: &mut Self, track_index: usize) {
+        let from = self
+            .indices
+            .binary_search(&track_index)
+            .expect("lane in source list");
+        self.indices.remove(from);
+        self.state.splice(from..from + 1, 0);
+        let to = dest.indices.partition_point(|i| *i < track_index);
+        dest.indices.insert(to, track_index);
+        dest.state.splice(to..to, 1);
+        // The destination may be offscreen or have no previous layout yet.
+        dest.state.scroll_to(gpui::ListOffset {
+            item_ix: to,
+            offset_in_item: px(0.),
+        });
+    }
+}
+
 struct Editor {
     focus: FocusHandle,
     timing: Rc<Cell<Option<Instant>>>,
     timing_rows: Rc<Cell<usize>>,
     project: Option<Project>,
-    lane_list: ListState,
+    expanded: LaneList,
+    minimized: LaneList,
     project_path: Option<PathBuf>,
     project_dirty: bool,
     project_undo: Vec<Project>,
@@ -150,7 +194,8 @@ impl Editor {
             timing: Rc::new(Cell::new(None)),
             timing_rows: Rc::new(Cell::new(0)),
             project: None,
-            lane_list: ListState::new(0, ListAlignment::Top, px(100.)),
+            expanded: LaneList::new(),
+            minimized: LaneList::new(),
             project_path: None,
             project_dirty: false,
             project_undo: Vec::new(),
@@ -442,8 +487,9 @@ impl Editor {
                     .zip(project.tracks())
                     .any(|(a, b)| a.id != b.id || a.collapsed != b.collapsed)
         });
-        if layout_changed {
-            self.lane_list.reset(project.tracks().len());
+        if layout_changed || self.track.is_none() {
+            self.expanded.reset(&project, false);
+            self.minimized.reset(&project, true);
         }
         let lane_ids: HashSet<_> = project.tracks().iter().map(|lane| lane.id).collect();
         self.wave_cache
@@ -719,7 +765,11 @@ impl Editor {
                 if action == "collapse"
                     && let Some(index) = project.tracks().iter().position(|lane| lane.id == id)
                 {
-                    self.lane_list.splice(index..index + 1, 1);
+                    if project.tracks()[index].collapsed {
+                        self.expanded.move_to(&mut self.minimized, index);
+                    } else {
+                        self.minimized.move_to(&mut self.expanded, index);
+                    }
                 }
                 self.remember_project();
                 self.project_dirty = true;
@@ -1196,6 +1246,40 @@ fn main() {
 #[cfg(test)]
 mod project_ui_tests {
     use super::*;
+
+    #[test]
+    fn lane_lists_map_to_project_indices_across_transfers_and_reload() {
+        let mut project = Project::new(48000).unwrap();
+        let mut top = LaneList::new();
+        let mut tray = LaneList::new();
+        let ids: Vec<_> = (0..24).map(|_| project.add_lane("lane").unwrap()).collect();
+        top.reset(&project, false);
+        tray.reset(&project, true);
+        let all: Vec<_> = (0..ids.len()).collect();
+        assert_eq!(top.indices, all);
+        assert!(tray.indices.is_empty());
+        for i in (0..ids.len()).rev() {
+            top.move_to(&mut tray, i);
+        }
+        assert!(top.indices.is_empty());
+        assert_eq!(tray.indices, all);
+        project.collapse(&ids, true).unwrap();
+        for i in (0..ids.len()).step_by(2) {
+            tray.move_to(&mut top, i);
+            project.collapse(&[ids[i]], false).unwrap();
+        }
+        for (minimized, list) in [(false, top), (true, tray)] {
+            let mut rebuilt = LaneList::new();
+            rebuilt.reset(&project, minimized);
+            assert_eq!(rebuilt.indices, list.indices);
+            assert_eq!(list.state.item_count(), ids.len() / 2);
+            assert!(
+                list.indices
+                    .iter()
+                    .all(|index| (index % 2 == 1) == minimized)
+            );
+        }
+    }
 
     #[test]
     fn short_lane_padding_respects_zoomed_frame_span() {

@@ -21,9 +21,10 @@ esac
 cargo build --locked --bins ${flag:+$flag} --target-dir target
 version=$("target/$profile/qwave" --version | cut -d" " -f2)
 bundle="target/qwave-$version.app"
-mkdir -p "$bundle/Contents/MacOS"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 install -m 755 "target/$profile/qwave-app" "$bundle/Contents/MacOS/qwave-app"
 install -m 755 "target/$profile/qwave" "$bundle/Contents/MacOS/qwave"
+install -m 644 "assets/QWave.icns" "$bundle/Contents/Resources/QWave.icns"
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -37,6 +38,8 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
     <string>$version</string>
     <key>CFBundleName</key>
     <string>qwave</string>
+    <key>CFBundleIconFile</key>
+    <string>QWave.icns</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>NSHighResolutionCapable</key>

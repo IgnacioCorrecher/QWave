@@ -11,13 +11,20 @@ use gpui::{
     relative, rgb, size,
 };
 
+#[path = "icons.rs"]
+mod icons;
+use icons::Icon;
+
 use super::{
     Change, Copy, Cut, DeleteSelection, Editor, Paste, Quit, Redo, SelectAll, SelectAllLanes,
     SilenceSelection, TogglePlayback, Track, TrimSelection, Undo, Waveform,
 };
 
 const BACKGROUND: u32 = 0x101010;
-const MIN_LANE: f32 = 86.;
+const TRAY_HEADER: f32 = 24.;
+pub(super) fn row_height(minimized: bool) -> f32 {
+    if minimized { 40. } else { 86. }
+}
 const PANEL: u32 = 0x191919;
 const WELL: u32 = 0x121212;
 const CONTROL: u32 = 0x232323;
@@ -37,6 +44,22 @@ impl Render for Editor {
         let track = self.track.as_ref();
         self.file_actions(cx)
             .track_focus(&self.focus)
+            .tab_group()
+            .on_key_down(|event, window, cx| {
+                let key = &event.keystroke;
+                if key.key == "tab"
+                    && !key.modifiers.platform
+                    && !key.modifiers.control
+                    && !key.modifiers.alt
+                {
+                    if key.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            })
             .on_action(cx.listener(|editor, _: &SelectAllLanes, _, cx| editor.select_all_lanes(cx)))
             .on_action(
                 cx.listener(|editor, _: &SilenceSelection, _, cx| {
@@ -183,24 +206,29 @@ impl Editor {
             .border_color(rgb(BORDER))
             .bg(rgb(PANEL))
             .child(
-                button("undo", "Undo", ready && self.can_undo(), false).on_click(
+                button("undo", Icon::Undo, ready && self.can_undo(), false).on_click(
                     cx.listener(|editor, _: &ClickEvent, _, cx| editor.history(false, cx)),
                 ),
             )
             .child(
-                button("redo", "Redo", ready && self.can_redo(), false).on_click(
+                button("redo", Icon::Redo, ready && self.can_redo(), false).on_click(
                     cx.listener(|editor, _: &ClickEvent, _, cx| editor.history(true, cx)),
                 ),
             )
             .child(div().mx_2().w(px(1.)).h(px(18.)).bg(rgb(BORDER)))
             .children(
                 [
-                    ("cut", "Cut", Change::Cut, selection),
-                    ("copy", "Copy", Change::Copy, selection),
-                    ("paste", "Paste", Change::Paste, ready && self.can_paste()),
-                    ("delete", "Delete", Change::Delete, selection),
-                    ("trim", "Keep Selection", Change::Trim, trim),
-                    ("silence", "Silence", Change::Silence, selection),
+                    ("cut", Icon::Cut, Change::Cut, selection),
+                    ("copy", Icon::Copy, Change::Copy, selection),
+                    (
+                        "paste",
+                        Icon::Paste,
+                        Change::Paste,
+                        ready && self.can_paste(),
+                    ),
+                    ("delete", Icon::Delete, Change::Delete, selection),
+                    ("trim", Icon::Trim, Change::Trim, trim),
+                    ("silence", Icon::Silence, Change::Silence, selection),
                 ]
                 .into_iter()
                 .map(|(id, name, change, enabled)| {
@@ -211,14 +239,14 @@ impl Editor {
             )
             .child(div().flex_1())
             .child(
-                button("select-lanes", "All Lanes", ready, false).on_click(
+                button("select-lanes", Icon::AllLanes, ready, false).on_click(
                     cx.listener(|editor, _: &ClickEvent, _, cx| editor.select_all_lanes(cx)),
                 ),
             )
             .child(
                 button(
                     "select-all",
-                    "Select Time",
+                    Icon::AllTime,
                     ready && track.audio.info().frames > 0,
                     false,
                 )
@@ -238,7 +266,7 @@ impl Editor {
                 Some(track) => el
                     .child(self.edit_bar(track, cx))
                     .child(time_ruler(track, compact))
-                    .child(self.chart(track, compact, cx)),
+                    .child(self.chart(compact, cx)),
                 None => el.child(self.placeholder()),
             })
     }
@@ -262,21 +290,21 @@ impl Editor {
                     .items_center()
                     .gap_1()
                     .child(
-                        button("zoom-out", "−", can_zoom_out, false).on_click(cx.listener(
-                            |editor, _: &ClickEvent, _, cx| {
+                        button("zoom-out", Icon::ZoomOut, can_zoom_out, false).on_click(
+                            cx.listener(|editor, _: &ClickEvent, _, cx| {
                                 editor.zoom(0.5, 0.5, cx);
-                            },
-                        )),
+                            }),
+                        ),
                     )
                     .child(
-                        button("zoom-in", "+", can_zoom_in, false).on_click(cx.listener(
+                        button("zoom-in", Icon::ZoomIn, can_zoom_in, false).on_click(cx.listener(
                             |editor, _: &ClickEvent, _, cx| {
                                 editor.zoom(2.0, 0.5, cx);
                             },
                         )),
                     )
                     .child(
-                        button("fit", "Fit", can_zoom_out, false).on_click(cx.listener(
+                        button("fit", Icon::Fit, can_zoom_out, false).on_click(cx.listener(
                             |editor, _: &ClickEvent, _, cx| {
                                 if let Some(track) = &editor.track {
                                     editor.view(0..track.audio.info().frames, cx);
@@ -348,25 +376,80 @@ impl Editor {
             }))
     }
 
-    fn chart(&self, _track: &Track, compact: bool, cx: &mut Context<Self>) -> Div {
-        let editor = cx.entity();
+    fn chart(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+        let lanes = |minimized| {
+            let editor = cx.entity();
+            let state = if minimized {
+                &self.minimized
+            } else {
+                &self.expanded
+            };
+            list(state.state.clone(), move |row, _, cx| {
+                editor
+                    .update(cx, |editor, cx| {
+                        let group = if minimized {
+                            &editor.minimized
+                        } else {
+                            &editor.expanded
+                        };
+                        editor.lane_row(*group.indices.get(row)?, compact, cx)
+                    })
+                    .unwrap_or_else(div)
+                    .into_any_element()
+            })
+            .flex_1()
+            .min_h_0()
+            .w_full()
+        };
+        let count = self.minimized.indices.len();
+        let mixed = !self.expanded.indices.is_empty();
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
+            .overflow_hidden()
             .bg(rgb(WELL))
-            .child(
-                list(self.lane_list.clone(), move |index, _, cx| {
-                    editor
-                        .update(cx, |editor, cx| editor.lane_row(index, compact, cx))
-                        .unwrap_or_else(div)
-                        .into_any_element()
-                })
-                .flex_1()
-                .min_h_0()
-                .w_full(),
-            )
+            .child(if mixed {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(lanes(false))
+            } else {
+                div().flex_1().min_h_0()
+            })
+            .when(count > 0, |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .h(px(TRAY_HEADER + count as f32 * row_height(true)))
+                        .max_h(relative(if mixed { 0.45 } else { 1.0 }))
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .h(px(TRAY_HEADER))
+                                .border_t_1()
+                                .border_color(rgb(CONTROL_EDGE))
+                                .bg(rgb(CONTROL))
+                                .px_2()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(format!("Minimized lanes · {count}"))
+                                .child(div().flex_1())
+                                .child(label("Included in mix")),
+                        )
+                        .child(lanes(true)),
+                )
+            })
     }
 
     fn lane_row(&self, index: usize, compact: bool, cx: &mut Context<Self>) -> Option<Div> {
@@ -379,7 +462,7 @@ impl Editor {
         let id = lane.id;
         let selected = lane.selected;
         let collapsed = lane.collapsed;
-        let height = if collapsed { 34. } else { MIN_LANE };
+        let height = row_height(collapsed);
         let bounds = Rc::clone(&self.chart_bounds);
         let waveform = Rc::clone(&track.visible);
         let cache = self.wave_cache.borrow_mut().entry(id).or_default().clone();
@@ -391,17 +474,63 @@ impl Editor {
         let position = self.position;
         let ticks = ruler_ticks(&waveform.range, track.audio.info().sample_rate, compact);
         let name = lane.name.clone();
+        let select = div()
+            .id(("select-lane", id))
+            .cursor_pointer()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(lane_color(id as usize)),
+            )
+            .child(div().truncate().child(name))
+            .on_click(cx.listener(move |editor, event: &ClickEvent, _, cx| {
+                editor.lane_action(
+                    id,
+                    "select",
+                    event.modifiers().shift || event.modifiers().platform,
+                    cx,
+                )
+            }));
+        let ready = !self.is_busy();
+        let toggle = button(
+            ("collapse-lane", id),
+            if collapsed {
+                Icon::Restore
+            } else {
+                Icon::Minimize
+            },
+            ready,
+            false,
+        )
+        .on_click(cx.listener(move |editor, _: &ClickEvent, window, cx| {
+            editor.focus.focus(window, cx);
+            editor.lane_action(id, "collapse", false, cx)
+        }));
+        let remove = button(("remove-lane", id), Icon::Remove, ready, false).on_click(cx.listener(
+            move |editor, _: &ClickEvent, window, cx| {
+                editor.focus.focus(window, cx);
+                editor.lane_action(id, "remove", false, cx)
+            },
+        ));
+        let header = div()
+            .w(gutter(compact))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .bg(rgb(if selected { 0x343434 } else { PANEL }))
+            .child(select.flex_1())
+            .child(toggle)
+            .child(remove);
         let row = div().w_full().flex().flex_none().h(px(height)).border_b_1().border_color(rgb(BORDER))
-                    .child(div().w(gutter(compact)).flex_none().flex().items_center().gap_1().px_2()
-                        .bg(rgb(if selected { 0x343434 } else { 0x191919 }))
-                        .child(div().id(("select-lane", id)).cursor_pointer().flex_1().min_w_0().flex().items_center().gap_2()
-                            .child(div().size(px(7.)).rounded_full().bg(lane_color(id as usize)))
-                            .child(div().truncate().child(name))
-                            .on_click(cx.listener(move |editor, event: &ClickEvent, _, cx| editor.lane_action(id, "select", event.modifiers().shift || event.modifiers().platform, cx))))
-                        .child(div().id(("collapse-lane", id)).cursor_pointer().px_1().child(if collapsed { "▸" } else { "▾" })
-                            .on_click(cx.listener(move |editor, _: &ClickEvent, _, cx| editor.lane_action(id, "collapse", false, cx))))
-                        .child(div().id(("remove-lane", id)).cursor_pointer().px_1().text_color(rgb(MUTED)).child("×")
-                            .on_click(cx.listener(move |editor, _: &ClickEvent, _, cx| editor.lane_action(id, "remove", false, cx)))))
+                    .child(header)
                     .child(div().relative().flex_1().min_w_0().overflow_hidden().cursor_crosshair()
                         .child(canvas(move |area, _, _| bounds.set(area), move |area, (), window, _| {
                             paint_waveform(area, &waveform, &cache, selection, cursor, position, &ticks, index, id as usize, window);
@@ -450,11 +579,11 @@ impl Editor {
         let playable = self.playing
             || (!self.is_busy() && track.is_some_and(|track| track.audio.info().frames > 0));
         let play_label = if self.playing {
-            "■  Stop"
+            Icon::Stop
         } else if selection.is_some() {
-            "▶  Play selection"
+            Icon::PlaySelection
         } else {
-            "▶  Play"
+            Icon::Play
         };
         div()
             .flex_none()
@@ -610,22 +739,83 @@ fn signal(heights: &[f32], bar_width: f32, gap: f32, color: u32) -> Div {
         }))
 }
 
-fn button(id: &'static str, text: &'static str, enabled: bool, primary: bool) -> Stateful<Div> {
-    div()
+struct Hint(String);
+
+impl Render for Hint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(CONTROL_EDGE))
+            .bg(rgb(PANEL))
+            .text_color(rgb(INK))
+            .text_size(px(12.))
+            .child(self.0.clone())
+    }
+}
+
+struct ActionButton {
+    element: Stateful<Div>,
+    enabled: bool,
+}
+
+impl ActionButton {
+    fn on_click(
+        self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> Stateful<Div> {
+        self.element.when(self.enabled, |el| el.on_click(handler))
+    }
+}
+
+fn button(
+    id: impl Into<gpui::ElementId>,
+    icon: Icon,
+    enabled: bool,
+    primary: bool,
+) -> ActionButton {
+    let (name, shortcut, svg) = icon.details();
+    let element = div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(name)
+        .when(!enabled, |el| el.aria_description("Unavailable"))
+        .when(!shortcut.is_empty(), |el| el.aria_keyshortcuts(shortcut))
+        .tooltip(move |_, cx| {
+            cx.new(|_| {
+                Hint(if shortcut.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{name}  ·  {shortcut}")
+                })
+            })
+            .into()
+        })
+        .when(enabled, |el| {
+            el.tab_index(0)
+                .focus_visible(|s| s.border_2().border_color(rgb(INK)))
+        })
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .gap_2()
-        .h(px(30.))
-        .min_w(px(30.))
-        .px_2()
+        .size(px(30.))
         .rounded_md()
         .border_1()
-        .text_size(px(12.))
-        .font_weight(FontWeight::MEDIUM)
-        .child(text)
+        .child(
+            gpui::svg()
+                .data(svg)
+                .size(px(17.))
+                .text_color(rgb(if !enabled {
+                    SECONDARY
+                } else if primary {
+                    BACKGROUND
+                } else {
+                    INK
+                })),
+        )
         .when(!enabled, |el| {
             el.border_color(rgb(BORDER))
                 .bg(rgb(PANEL))
@@ -645,7 +835,8 @@ fn button(id: &'static str, text: &'static str, enabled: bool, primary: bool) ->
                 .bg(rgb(CONTROL))
                 .hover(|style| style.bg(rgb(0x333333)).border_color(rgb(MUTED)))
                 .active(|style| style.bg(rgb(0x3e3e3e)))
-        })
+        });
+    ActionButton { element, enabled }
 }
 
 fn lane_color(channel: usize) -> gpui::Hsla {
