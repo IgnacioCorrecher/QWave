@@ -1115,6 +1115,22 @@ impl Editor {
     }
 }
 
+// Direct launches (including cargo run) have no bundle icon for the Dock.
+#[cfg(target_os = "macos")]
+fn set_dock_icon() {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    let mtm = MainThreadMarker::new().expect("GPUI must launch on the main thread");
+    let data = NSData::with_bytes(include_bytes!("../../assets/QWave.png"));
+    if let Some(icon) = NSImage::initWithData(NSImage::alloc(), &data) {
+        let app = NSApplication::sharedApplication(mtm);
+        // SAFETY: AppKit requires a non-null image, supplied by Some.
+        unsafe { app.setApplicationIconImage(Some(&icon)) };
+    }
+}
+
 fn main() {
     use clap::Parser;
 
@@ -1127,6 +1143,9 @@ fn main() {
 
     let path = Options::parse().path;
     gpui_platform::application().run(move |cx: &mut App| {
+        #[cfg(target_os = "macos")]
+        set_dock_icon();
+
         cx.set_window_appearance(Some(WindowAppearance::Dark));
         cx.bind_keys([
             KeyBinding::new("cmd-o", OpenWav, None),

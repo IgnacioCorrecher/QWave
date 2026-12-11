@@ -6,11 +6,11 @@ description = "A multitrack audio project editor for macOS"
 license = "MIT"
 repository = "https://github.com/IgnacioCorrecher/qwave"
 default-run = "qwave"
-include = ["/src/**", "/tests/**", "/scripts/build-app.sh", "/README.md", "/LICENSE"]
+include = ["/src/**", "/tests/**", "/scripts/build-app.sh", "/assets/QWave.png", "/assets/QWave.icns", "/README.md", "/LICENSE"]
 
 [features]
 default = ["gui"]
-gui = ["dep:gpui", "dep:gpui_platform"]
+gui = ["dep:gpui", "dep:gpui_platform", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
@@ -23,6 +23,11 @@ gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"], 
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"], optional = true }
 
 tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSImage", "NSResponder"], optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSData"], optional = true }
 
 [[bin]]
 name = "qwave"
