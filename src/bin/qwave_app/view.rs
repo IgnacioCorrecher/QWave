@@ -13,7 +13,10 @@ use gpui::{
 
 #[path = "icons.rs"]
 mod icons;
+#[path = "tour.rs"]
+mod tour;
 use icons::Icon;
+pub(super) use tour::TourStep;
 
 use super::{
     Change, Copy, Cut, DeleteSelection, Editor, Paste, Quit, Redo, SelectAll, SelectAllLanes,
@@ -42,6 +45,50 @@ fn gutter(compact: bool) -> Pixels {
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = window.viewport_size().width < px(790.);
+        let root = div()
+            .track_focus(&self.focus)
+            .tab_group()
+            .on_key_down(|event, window, cx| {
+                let key = &event.keystroke;
+                if key.key == "tab"
+                    && !key.modifiers.platform
+                    && !key.modifiers.control
+                    && !key.modifiers.alt
+                {
+                    if key.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            })
+            .on_action(cx.listener(|editor, _: &Quit, window, cx| editor.close(window, cx)))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(BACKGROUND))
+            .text_color(rgb(INK))
+            .text_size(px(13.))
+            .on_action(cx.listener(|editor, _: &super::ShowTour, window, cx| {
+                if !editor.is_busy() {
+                    editor.stop();
+                    editor.drag_anchor = None;
+                    editor.tour = Some(TourStep::Import);
+                    editor.focus.focus(window, cx);
+                    cx.notify();
+                }
+            }));
+        // Keep editor actions, drop targets and timeline gestures out of the tour.
+        if let Some(step) = self.tour {
+            return root
+                .on_key_down(cx.listener(Self::tour_key))
+                .on_action(cx.listener(|editor, _: &super::CloseWindow, window, cx| {
+                    editor.close(window, cx)
+                }))
+                .child(self.titlebar(self.track.as_ref(), compact, window.is_fullscreen(), cx))
+                .child(self.tour_page(step, cx));
+        }
         let zoomed = self
             .track
             .as_ref()
@@ -63,7 +110,7 @@ impl Render for Editor {
             self.expanded.state.remeasure();
         }
         let track = self.track.as_ref();
-        self.file_actions(cx)
+        self.file_actions(root, cx)
             .on_drop(
                 cx.listener(|editor, paths: &gpui::ExternalPaths, window, cx| {
                     if editor.is_busy() {
@@ -115,23 +162,6 @@ impl Render for Editor {
             .on_action(cx.listener(|editor, _: &super::GainUp, _, cx| {
                 editor.change(Change::Effect("gain-up"), cx)
             }))
-            .track_focus(&self.focus)
-            .tab_group()
-            .on_key_down(|event, window, cx| {
-                let key = &event.keystroke;
-                if key.key == "tab"
-                    && !key.modifiers.platform
-                    && !key.modifiers.control
-                    && !key.modifiers.alt
-                {
-                    if key.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                    cx.stop_propagation();
-                }
-            })
             .on_action(cx.listener(|editor, _: &SelectAllLanes, _, cx| editor.select_all_lanes(cx)))
             .on_action(
                 cx.listener(|editor, _: &SilenceSelection, _, cx| {
@@ -152,13 +182,6 @@ impl Render for Editor {
             .on_action(cx.listener(|editor, _: &SelectAll, _, cx| editor.select_all(cx)))
             .on_action(cx.listener(|editor, _: &super::ToggleLoop, _, cx| editor.toggle_loop(cx)))
             .on_action(cx.listener(|editor, _: &TogglePlayback, _, cx| editor.toggle_playback(cx)))
-            .on_action(cx.listener(|editor, _: &Quit, window, cx| editor.close(window, cx)))
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(BACKGROUND))
-            .text_color(rgb(INK))
-            .text_size(px(13.))
             .child(self.titlebar(track, compact, window.is_fullscreen(), cx))
             .child(
                 div()
@@ -262,7 +285,7 @@ impl Editor {
                                     .child(name),
                             ),
                     )
-                    .when(self.project.is_some(), |el| {
+                    .when(self.project.is_some() && self.tour.is_none(), |el| {
                         el.child(
                             button("import", Icon::Import, !self.is_busy(), false)
                                 .on_click(cx.listener(|e, _, _, cx| e.import_audio(cx))),
@@ -272,7 +295,7 @@ impl Editor {
                                 .on_click(cx.listener(|e, _, _, cx| e.save_project(cx))),
                         )
                     })
-                    .when_some(track, |el, t| {
+                    .when_some(track.filter(|_| self.tour.is_none()), |el, t| {
                         let ready = !self.is_busy() && t.audio.info().frames > 0;
                         el.when(t.selection.is_some(), |el| {
                             el.child(

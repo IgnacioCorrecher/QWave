@@ -1,5 +1,9 @@
 # QWave user guide
 
+## Quick tour
+
+When you first open QWave without a file, a three-step tour introduces importing, selecting audio, and exporting. Use **←** and **→** to navigate, or choose **Skip tour** (Esc) to start editing. QWave remembers when you skip or finish. Replay it from **Help → QWave Quick Tour**.
+
 ## Projects
 
 A file and a lane are not necessarily the same thing: importing a stereo recording creates **two independently editable mono lanes**. Multiple imports share one timeline. Select a single lane for a left-only edit, several for a grouped edit, or all to keep everything aligned. Collapsing a lane only changes its presentation; neither collapse nor selection mutes or solos it. By default, the final mix includes all lanes. Mute and solo affect playback and export and are saved with the project. Source channel 1 routes to output 1, channel 2 to output 2, and so on. Mono sources are centered (equal power across the bus). The bus retains the largest imported channel count, even if a lane is removed. Lanes start at frame zero; shorter lanes contribute silence after their end. Samples are summed without normalization: float outputs can exceed full scale, while playback or conversion to integer audio may clip.

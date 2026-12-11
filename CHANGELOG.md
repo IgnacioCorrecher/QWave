@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- The drag-and-drop disk image uses larger icons and a clearer layout.
+- Take a short, skippable tour on first launch, or replay it from Help.
+
 ## 0.3.0
 
 First packaged macOS release for Apple Silicon.

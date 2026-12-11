@@ -24,6 +24,7 @@ mod view;
 actions!(
     qwave,
     [
+        ShowTour,
         OpenWav,
         ImportAudio,
         SaveProject,
@@ -171,6 +172,7 @@ impl LaneList {
 }
 
 struct Editor {
+    tour: Option<view::TourStep>,
     focus: FocusHandle,
     timing: Rc<Cell<Option<Instant>>>,
     timing_rows: Rc<Cell<usize>>,
@@ -206,6 +208,7 @@ struct Editor {
 impl Editor {
     fn new(focus: FocusHandle) -> Self {
         Self {
+            tour: None,
             focus,
             timing: Rc::new(Cell::new(None)),
             timing_rows: Rc::new(Cell::new(0)),
@@ -243,10 +246,9 @@ impl Editor {
         self.loading || self.editing || self.exporting || self.confirming
     }
 
-    fn file_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn file_actions(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         use gpui::prelude::*;
 
-        let root = gpui::div();
         if self.is_busy() {
             return root;
         }
@@ -1355,6 +1357,7 @@ fn main() {
                 MenuItem::separator(),
                 MenuItem::action("Select All Time", SelectAll),
             ]),
+            Menu::new("Help").items([MenuItem::action("QWave Quick Tour", ShowTour)]),
         ]);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -1382,6 +1385,8 @@ fn main() {
                     let mut editor = Editor::new(focus);
                     if let Some(path) = path {
                         editor.open(path, cx);
+                    } else {
+                        editor.tour = view::TourStep::first_launch();
                     }
                     editor
                 });
