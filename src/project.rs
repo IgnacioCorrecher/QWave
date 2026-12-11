@@ -23,6 +23,7 @@ pub struct Lane {
     /// Zero-based output channel. Mono lanes routed to a wider bus are centered.
     pub output_channel: u16,
     centered: bool,
+    stereo_right: Option<u64>,
 }
 impl Lane {
     pub fn is_centered(&self) -> bool {
@@ -58,6 +59,8 @@ struct LaneHeader {
     frames: u64,
     output_channel: u16,
     centered: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stereo_right: Option<u64>,
 }
 
 fn error(message: impl Into<String>) -> AudioError {
@@ -86,6 +89,30 @@ impl Project {
         &self.tracks
     }
 
+    pub fn is_stereo_start(&self, index: usize) -> bool {
+        let Some([left, right, ..]) = self.tracks.get(index..) else {
+            return false;
+        };
+        left.stereo_right == Some(right.id)
+            && !left.centered
+            && !right.centered
+            && left.output_channel == 0
+            && right.output_channel == 1
+            && left.selected == right.selected
+            && left.collapsed == right.collapsed
+            && left.muted == right.muted
+            && left.solo == right.solo
+            && left.audio.info().frames == right.audio.info().frames
+    }
+
+    pub fn split_stereo(&mut self, index: usize) -> Result<(), AudioError> {
+        if !self.is_stereo_start(index) {
+            return Err(error("expected a stereo track"));
+        }
+        self.tracks[index].stereo_right = None;
+        Ok(())
+    }
+
     /// Add an empty mono lane centered on the current project bus.
     pub fn add_lane(&mut self, name: &str) -> Result<u64, AudioError> {
         let id = self.alloc_id()?;
@@ -100,6 +127,7 @@ impl Project {
             solo: false,
             output_channel: 0,
             centered: true,
+            stereo_right: None,
         });
         Ok(id)
     }
@@ -156,8 +184,12 @@ impl Project {
                 solo: false,
                 output_channel: ch as u16,
                 centered: channels == 1,
+                stereo_right: None,
             });
             added.push(id);
+        }
+        if let [_, right] = added.as_slice() {
+            staged.tracks[self.tracks.len()].stereo_right = Some(*right);
         }
         *self = staged;
         Ok(added)
@@ -386,6 +418,7 @@ impl Project {
                 solo: false,
                 output_channel: source.output_channel,
                 centered: source.centered,
+                stereo_right: None,
             });
         }
         Ok(out)
@@ -535,6 +568,7 @@ impl Project {
                 frames: samples.len() as u64,
                 output_channel: lane.output_channel,
                 centered: lane.centered,
+                stereo_right: lane.stereo_right,
             });
             payloads.push(samples);
         }
@@ -665,6 +699,7 @@ impl Project {
                 audio: Arc::new(make_audio(samples, 1, header.sample_rate)?),
                 output_channel: lane.output_channel,
                 centered: lane.centered,
+                stereo_right: lane.stereo_right,
             });
         }
         if expected != 0 {
@@ -673,12 +708,19 @@ impl Project {
         let next_id = header
             .next_id
             .max(ids.iter().copied().max().unwrap_or(0).saturating_add(1));
-        Ok(Self {
+        let mut project = Self {
             sample_rate: header.sample_rate,
             next_id,
             bus_width: header.bus_width,
             tracks,
-        })
+        };
+        // Channel-level CLI changes can leave a pair with independent controls.
+        for i in 0..project.tracks.len() {
+            if !project.is_stereo_start(i) {
+                project.tracks[i].stereo_right = None;
+            }
+        }
+        Ok(project)
     }
 }
 

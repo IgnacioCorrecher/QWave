@@ -33,7 +33,7 @@ A short tour introduces the editor on first launch. Skip it at any time or repla
 
 <img align="right" src="docs/images/welcome.png" alt="QWave's welcome window with Open file and New project buttons" width="38%">
 
-1. Drop a recording into the window. Each source channel gets its own lane.
+1. Drop a recording into the window. Stereo files open as one track with stacked left and right waveforms.
 2. Drag across the waveform. Press **Space** to listen, **⌘L** to loop, or **⌘2** to zoom in.
 3. Trim the selection, fade an edge, or normalize the selected lanes together. Use **M** and **S** to mute and solo.
 4. Save a self-contained `.qwave` project with **⌘S**. Export the entire mix with **⇧⌘E** or just the excerpt with **⌥⌘E**.

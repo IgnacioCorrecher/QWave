@@ -804,8 +804,18 @@ impl Editor {
         let cursor = track.cursor;
         let position = self.position;
         let ticks = ruler_ticks(&waveform.range, track.audio.info().sample_rate, compact);
-        let name = lane.name.clone();
-        let route = if lane.is_centered() {
+        let stereo = project.is_stereo_start(index);
+        let name = if stereo {
+            lane.name
+                .strip_suffix(" 1")
+                .unwrap_or(&lane.name)
+                .to_owned()
+        } else {
+            lane.name.clone()
+        };
+        let route = if stereo {
+            "Stereo".to_string()
+        } else if lane.is_centered() {
             "Mono".to_string()
         } else if project.output_channels() == 2 {
             if lane.output_channel == 0 {
@@ -865,11 +875,12 @@ impl Editor {
                 editor.lane_action(id, "remove", false, cx)
             },
         ));
-        let control = |action: &'static str, text: &'static str, on: bool, tint: u32| {
+        let control = |action: &'static str, icon: Icon, on: bool, tint: u32| {
+            let (name, _, svg) = icon.details();
             div()
                 .id((action, id))
                 .role(gpui::Role::Button)
-                .aria_label(action)
+                .aria_label(name)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -880,7 +891,7 @@ impl Editor {
                 .text_color(rgb(if on { BACKGROUND } else { MUTED }))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(11.))
-                .child(text)
+                .child(gpui::svg().data(svg).size(px(15.)).text_color(rgb(if on { BACKGROUND } else { MUTED })))
                 .when(ready, |el| {
                     el.cursor_pointer()
                         .hover(|s| s.border_1().border_color(rgb(MUTED)))
@@ -930,8 +941,16 @@ impl Editor {
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(control("mute", "M", lane.muted, 0xff9b8a))
-                        .child(control("solo", "S", lane.solo, 0xffd079))
+                        .child(control("mute", Icon::SpeakerMuted, lane.muted, 0xff9b8a))
+                        .child(control("solo", Icon::SoloSquare, lane.solo, 0xffd079))
+                        .when(stereo, |row| {
+                            row.child(button(("split", id), Icon::Split, ready, false).on_click(
+                                cx.listener(move |editor, _: &ClickEvent, window, cx| {
+                                    editor.focus.focus(window, cx);
+                                    editor.lane_action(id, "split", false, cx)
+                                }),
+                            ))
+                        })
                         .child(div().flex_1())
                         .when(!audible, |el| el.child(label("Muted"))),
                 )
@@ -947,7 +966,7 @@ impl Editor {
                     cursor,
                     position,
                     &ticks,
-                    index,
+                    index..index + if stereo { 2 } else { 1 },
                     id as usize,
                     audible,
                     window,
@@ -1682,14 +1701,17 @@ fn paint_waveform(
     cursor: u64,
     position: Option<u64>,
     ticks: &[Tick],
-    lane_index: usize,
+    channels: Range<usize>,
     color_key: usize,
     audible: bool,
     window: &mut Window,
 ) {
     let width = f32::from(area.size.width);
     let height = f32::from(area.size.height);
-    let lanes = usize::from(lane_index < waveform.peaks.len());
+    let lane_index = channels.start;
+    let lanes = channels
+        .len()
+        .min(waveform.peaks.len().saturating_sub(lane_index));
     if width <= 0.0 || height <= 0.0 || lanes == 0 {
         return;
     }
@@ -1714,7 +1736,10 @@ fn paint_waveform(
     let last =
         ((f32::from(mask.bottom() - area.origin.y) / lane_height).ceil() as usize).min(lanes);
     let mut cache = cache.borrow_mut();
-    if !cache.waveform.ptr_eq(&Rc::downgrade(waveform)) || area != cache.area {
+    if !cache.waveform.ptr_eq(&Rc::downgrade(waveform))
+        || area != cache.area
+        || cache.lanes.len() != lanes
+    {
         cache.waveform = Rc::downgrade(waveform);
         cache.area = area;
         cache.lanes.clear();
@@ -1776,7 +1801,12 @@ fn paint_waveform(
             rgb(BORDER).into(),
         );
         let paths = lane_cache.get_or_insert_with(|| {
-            lane_paths(area, &waveform.peaks[lane_index], mid, lane_height * 0.45)
+            lane_paths(
+                area,
+                &waveform.peaks[lane_index + channel],
+                mid,
+                lane_height * 0.45,
+            )
         });
         if let Some(path) = &paths.envelope {
             window.paint_path(

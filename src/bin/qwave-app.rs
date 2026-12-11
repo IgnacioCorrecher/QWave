@@ -147,7 +147,10 @@ impl LaneList {
             .tracks()
             .iter()
             .enumerate()
-            .filter_map(|(i, lane)| (lane.collapsed == minimized).then_some(i))
+            .filter_map(|(i, lane)| {
+                (lane.collapsed == minimized && (i == 0 || !project.is_stereo_start(i - 1)))
+                    .then_some(i)
+            })
             .collect();
         self.state
             .reset_with_uniform_height(self.indices.len(), px(view::row_height(minimized)));
@@ -273,12 +276,19 @@ impl Editor {
 
     fn selected_count(&self) -> usize {
         self.project.as_ref().map_or(0, |project| {
-            project.tracks().iter().filter(|lane| lane.selected).count()
+            self.expanded
+                .indices
+                .iter()
+                .chain(&self.minimized.indices)
+                .filter(|&&i| project.tracks()[i].selected)
+                .count()
         })
     }
 
     fn can_paste(&self) -> bool {
-        let selected = self.selected_count();
+        let selected = self.project.as_ref().map_or(0, |p| {
+            p.tracks().iter().filter(|lane| lane.selected).count()
+        });
         selected > 0
             && self.project_clipboard.as_ref().is_some_and(|clip| {
                 clip.tracks().len() == selected
@@ -509,7 +519,12 @@ impl Editor {
                     .tracks()
                     .iter()
                     .zip(project.tracks())
-                    .any(|(a, b)| a.id != b.id || a.collapsed != b.collapsed)
+                    .enumerate()
+                    .any(|(i, (a, b))| {
+                        a.id != b.id
+                            || a.collapsed != b.collapsed
+                            || old.is_stereo_start(i) != project.is_stereo_start(i)
+                    })
         });
         if layout_changed || self.track.is_none() {
             self.expanded.reset(&project, false);
@@ -773,46 +788,42 @@ impl Editor {
         let Some(mut project) = self.project.clone() else {
             return;
         };
+        let Some(index) = project.tracks().iter().position(|lane| lane.id == id) else {
+            return;
+        };
+        let lane = &project.tracks()[index];
+        let count = if project.is_stereo_start(index) { 2 } else { 1 };
+        let targets: Vec<_> = project.tracks()[index..index + count]
+            .iter()
+            .map(|l| l.id)
+            .collect();
         let result = match action {
             "select" => {
                 let mut ids: Vec<_> = if additive {
                     project
                         .tracks()
                         .iter()
-                        .filter(|l| l.selected && l.id != id)
+                        .filter(|l| l.selected && !targets.contains(&l.id))
                         .map(|l| l.id)
                         .collect()
                 } else {
                     Vec::new()
                 };
-                if !additive || !project.tracks().iter().any(|l| l.id == id && l.selected) {
-                    ids.push(id);
+                if !additive || !lane.selected {
+                    ids.extend_from_slice(&targets);
                 }
                 project.select(&ids)
             }
-            "collapse" => {
-                let collapsed = project
-                    .tracks()
-                    .iter()
-                    .find(|l| l.id == id)
-                    .is_some_and(|l| l.collapsed);
-                project.collapse(&[id], !collapsed)
-            }
-            "mute" | "solo" => {
-                let Some(lane) = project.tracks().iter().find(|l| l.id == id) else {
-                    return;
-                };
-                let solo = action == "solo";
-                project.set_monitor(&[id], solo, if solo { !lane.solo } else { !lane.muted })
-            }
-            "remove" => project.remove(&[id]),
+            "collapse" => project.collapse(&targets, !lane.collapsed),
+            "mute" => project.set_monitor(&targets, false, !lane.muted),
+            "solo" => project.set_monitor(&targets, true, !lane.solo),
+            "remove" => project.remove(&targets),
+            "split" => project.split_stereo(index),
             _ => return,
         };
         match result {
             Ok(()) => {
-                if action == "collapse"
-                    && let Some(index) = project.tracks().iter().position(|lane| lane.id == id)
-                {
+                if action == "collapse" {
                     if project.tracks()[index].collapsed {
                         self.expanded.move_to(&mut self.minimized, index);
                     } else {
@@ -1452,6 +1463,47 @@ mod project_ui_tests {
                     .all(|index| (index % 2 == 1) == minimized)
             );
         }
+    }
+
+    #[test]
+    fn stereo_import_is_one_row_until_split_across_save_and_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pair.wav");
+        let mut writer = hound::WavWriter::create(
+            &path,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: 48000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        writer.write_sample(16384_i16).unwrap();
+        writer.write_sample(-8192_i16).unwrap();
+        writer.finalize().unwrap();
+
+        let mut project = Project::new(48000).unwrap();
+        let ids = project
+            .import("pair", &Audio::open(&path).unwrap())
+            .unwrap();
+        project.select(&ids).unwrap();
+        let path = dir.path().join("pair.qwave");
+        project.save_new(&path).unwrap();
+        let mut project = Project::load(&path).unwrap();
+        let mut rows = LaneList::new();
+        rows.reset(&project, false);
+        assert_eq!(rows.indices, [0]);
+        let peaks = project_peaks(&project, 0..1).unwrap().peaks;
+        assert!(peaks[0][0].max > 0.4);
+        assert!(peaks[1][0].min < -0.2);
+
+        project.split_stereo(0).unwrap();
+        project.save(&path).unwrap();
+        let project = Project::load(&path).unwrap();
+        rows.reset(&project, false);
+        assert_eq!(rows.indices, [0, 1]);
+        assert_eq!(project.mix().unwrap().info().channels, 2);
     }
 
     #[test]

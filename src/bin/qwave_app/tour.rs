@@ -76,7 +76,7 @@ impl Editor {
                 "Start with a recording",
                 [
                     "Drop a file into QWave or press ⌘I to import audio.",
-                    "Each channel gets its own lane on the timeline.",
+                    "Stereo tracks show both channels in one lane.",
                     "Save your project with ⌘S to pick up where you left off.",
                 ],
             ),

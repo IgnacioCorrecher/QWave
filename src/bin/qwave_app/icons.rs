@@ -39,7 +39,10 @@ icons! {
     Play: ("Play", "Space", "M6 3l14 9-14 9z"),
     PlaySelection: ("Play Selection", "Space", "M7 5l11 7-11 7z M21 5v14"),
     Stop: ("Stop", "Space", "M5 5h14v14H5z"),
+    SpeakerMuted: ("Mute Lane", "", "M3 9v6h4l5 5V4L7 9z M16 9l5 6 M21 9l-5 6"),
+    SoloSquare: ("Solo Lane", "", "M5 5h14v14H5z"),
     Minimize: ("Minimize Lane", "", "M6 7l6 6 6-6 M4 18h16"),
     Restore: ("Restore Lane", "", "M6 13l6-6 6 6 M4 18h16"),
+    Split: ("Split Stereo Track", "", "M4 12h16 M12 9V2 M8 6l4-4 4 4 M12 15v7 M8 18l4 4 4-4"),
     Remove: ("Remove Lane", "", "M6 6l12 12 M18 6 6 18"),
 }
