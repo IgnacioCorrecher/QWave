@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Sign the macOS app and bundled CLI with Developer ID and hardened runtime.
+- Distribute a signed disk image with a stapled Apple notarization ticket.
+
 ## 0.3.1
 
 - The drag-and-drop disk image uses larger icons and a clearer layout.

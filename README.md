@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/IgnacioCorrecher/qwave/releases/download/v0.3.1/QWave-0.3.1-macOS-arm64.dmg">Download for Apple Silicon</a></strong> ·
+  <strong><a href="https://github.com/IgnacioCorrecher/qwave/releases/download/v0.3.2/QWave-0.3.2-macOS-arm64.dmg">Download for Apple Silicon</a></strong> ·
   <a href="https://github.com/IgnacioCorrecher/qwave/releases">Releases</a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
@@ -21,11 +21,11 @@ QWave lets you edit one side of a stereo recording, clean up several tracks toge
 
 ## Install
 
-1. Download the [macOS disk image](https://github.com/IgnacioCorrecher/qwave/releases/download/v0.3.1/QWave-0.3.1-macOS-arm64.dmg) on an Apple Silicon Mac (M-series).
+1. Download the [macOS disk image](https://github.com/IgnacioCorrecher/qwave/releases/download/v0.3.2/QWave-0.3.2-macOS-arm64.dmg) on an Apple Silicon Mac (M-series).
 2. Quit any running copy of QWave. Open the disk image, drag **QWave** onto **Applications**, then eject the image.
-3. Open QWave from Applications. If macOS blocks the first launch, go to **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple’s instructions](https://support.apple.com/102445).
+3. Open QWave from Applications. Confirm the first launch if macOS asks.
 
-The app is ad-hoc signed and not notarized by Apple. The [release page](https://github.com/IgnacioCorrecher/qwave/releases/tag/v0.3.1) includes a SHA-256 checksum. The editor and CLI are bundled together; no Rust installation is needed.
+The official disk image is signed with Developer ID and notarized by Apple. The [release page](https://github.com/IgnacioCorrecher/qwave/releases/tag/v0.3.2) includes a SHA-256 checksum. The editor and CLI are bundled together; no Rust installation is needed.
 
 A short tour introduces the editor on first launch. Skip it at any time or replay it from **Help → QWave Quick Tour**.
 
@@ -62,11 +62,11 @@ Requires macOS, Rust and Apple's Command Line Tools. GPUI compiles Metal shaders
 
 ```sh
 scripts/build-app.sh            # release app and matching CLI
-open target/qwave-0.3.1.app
-target/qwave-0.3.1.app/Contents/MacOS/qwave --help
+open target/qwave-0.3.2.app
+target/qwave-0.3.2.app/Contents/MacOS/qwave --help
 ```
 
-The versioned bundle can coexist with older installations. Move it to Applications if desired. To open another instance without closing the current one, use `open -n target/qwave-0.3.1.app`. To run from source, use `cargo run --locked --bin qwave-app`. For a CLI-only build use `cargo build --locked --no-default-features --bin qwave`.
+The versioned bundle can coexist with older installations. Move it to Applications if desired. To open another instance without closing the current one, use `open -n target/qwave-0.3.2.app`. To run from source, use `cargo run --locked --bin qwave-app`. For a CLI-only build use `cargo build --locked --no-default-features --bin qwave`.
 
 ## Community
 

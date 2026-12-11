@@ -3849,7 +3849,7 @@ dependencies = [
 
 [[package]]
 name = "qwave"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "clap",
  "gpui",
