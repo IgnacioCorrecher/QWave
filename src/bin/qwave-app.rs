@@ -179,6 +179,28 @@ impl Editor {
         self.loading || self.editing || self.exporting || self.confirming
     }
 
+    fn file_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use gpui::prelude::*;
+
+        let root = gpui::div();
+        if self.is_busy() {
+            return root;
+        }
+        root.on_action(
+            cx.listener(|editor, _: &NewProject, window, cx| editor.new_project(window, cx)),
+        )
+        .on_action(cx.listener(|editor, _: &OpenWav, window, cx| editor.choose_file(window, cx)))
+        .on_action(cx.listener(|editor, _: &ImportAudio, _, cx| editor.import_audio(cx)))
+        .on_action(cx.listener(|editor, _: &AddLane, _, cx| editor.add_lane(cx)))
+        .on_action(cx.listener(|editor, _: &CloseWindow, window, cx| editor.close(window, cx)))
+        .when(self.project.is_some(), |root| {
+            root.on_action(cx.listener(|editor, _: &SaveProject, _, cx| editor.save_project(cx)))
+        })
+        .when(self.track.is_some(), |root| {
+            root.on_action(cx.listener(|editor, _: &ExportWav, _, cx| editor.export(cx)))
+        })
+    }
+
     fn is_modified(&self) -> bool {
         self.project_dirty
     }
@@ -594,6 +616,7 @@ impl Editor {
             return;
         }
         self.confirming = true;
+        cx.notify();
         let prompt = cx.prompt_for_new_path(Path::new("."), Some("Untitled.qwave"));
         cx.spawn(async move |editor, cx| {
             let result = prompt.await;
@@ -1091,10 +1114,13 @@ fn main() {
             Menu::new("File").items([
                 MenuItem::action("New Project", NewProject),
                 MenuItem::action("Open Project or Audio…", OpenWav),
-                MenuItem::action("Import Audio…", ImportAudio),
-                MenuItem::action("Add Empty Lane", AddLane),
+                MenuItem::separator(),
                 MenuItem::action("Save Project", SaveProject),
+                MenuItem::separator(),
+                MenuItem::action("Add Empty Lane", AddLane),
+                MenuItem::action("Import Audio…", ImportAudio),
                 MenuItem::action("Export Mix…", ExportWav),
+                MenuItem::separator(),
                 MenuItem::action("Close Window", CloseWindow),
             ]),
             Menu::new("Edit").items([
@@ -1123,8 +1149,10 @@ fn main() {
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("qwave".into()),
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: Some(gpui::point(px(14.), px(15.))),
                 }),
+                app_owns_titlebar_drag: true,
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(550.), px(390.))),
                 ..Default::default()

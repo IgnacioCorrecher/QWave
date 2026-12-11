@@ -24,10 +24,12 @@ Save the project as a `.qwave` file to retain audio and lane state without depen
 
 ### In the app
 
-1. **New Project** (⌘N) starts an empty 48 kHz session. **Import** (⌘I) adds one or more files. **File → Add Empty Lane** creates a mono lane for pasting; on the CLI use `qwave project add session.qwave --name Voice`. Alternatively, **Open** (⌘O) opens an existing project or starts one from a recording at its own rate.
+Document commands live in the macOS **File** menu.
+
+1. **New Project** (⌘N) starts an empty 48 kHz session. **Import Audio…** (⌘I) adds one or more files. **File → Add Empty Lane** creates a mono lane for pasting; on the CLI use `qwave project add session.qwave --name Voice`. Alternatively, **Open Project or Audio…** (⌘O) opens an existing project or starts one from a recording at its own rate.
 2. Click a lane name to target it; Shift-click or ⌘-click to toggle more. **All Lanes** (⌘⇧A) targets every lane. The triangle compresses one row; × removes it. Undo (⌘Z) restores a removed lane.
 3. Drag on the waveform to select time or click to set the cursor. **Select All Time** (⌘A) is independent of lane selection. Pinch or use the zoom buttons; scroll sideways to pan. Cut, copy, paste, delete, silence or keep the selection on the targeted lanes.
-4. **Save Project** (⌘S), then reopen the project with ⌘O. **Space** auditions the selection or plays from the cursor. **Export Mix** (⌘⇧E) writes the complete project, regardless of selected time or lanes; type the desired extension in the save dialog.
+4. **Save Project** (⌘S), then reopen the project with ⌘O. **Space** auditions the selection or plays from the cursor. **Export Mix…** (⌘⇧E) writes the complete project, regardless of selected time or lanes; type the desired extension in the save dialog.
 
 ### CLI project walkthrough
 

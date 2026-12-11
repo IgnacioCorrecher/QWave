@@ -12,13 +12,11 @@ use gpui::{
 };
 
 use super::{
-    AddLane, Change, CloseWindow, Copy, Cut, DeleteSelection, Editor, ExportWav, ImportAudio,
-    NewProject, OpenWav, Paste, Quit, Redo, SaveProject, SelectAll, SelectAllLanes,
+    Change, Copy, Cut, DeleteSelection, Editor, Paste, Quit, Redo, SelectAll, SelectAllLanes,
     SilenceSelection, TogglePlayback, Track, TrimSelection, Undo, Waveform,
 };
 
 const BACKGROUND: u32 = 0x101010;
-const GUTTER: f32 = 180.;
 const MIN_LANE: f32 = 86.;
 const PANEL: u32 = 0x191919;
 const WELL: u32 = 0x121212;
@@ -29,23 +27,16 @@ const INK: u32 = 0xf3f3f3;
 const MUTED: u32 = 0xababab;
 const SECONDARY: u32 = 0x909090;
 
+fn gutter(compact: bool) -> Pixels {
+    px(if compact { 128. } else { 180. })
+}
+
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = window.viewport_size().width < px(710.);
         let track = self.track.as_ref();
-        let inset = if compact { px(12.) } else { px(20.) };
-        div()
+        self.file_actions(cx)
             .track_focus(&self.focus)
-            .on_action(
-                cx.listener(|editor, _: &OpenWav, window, cx| editor.choose_file(window, cx)),
-            )
-            .on_action(cx.listener(|editor, _: &ExportWav, _, cx| editor.export(cx)))
-            .on_action(cx.listener(|editor, _: &AddLane, _, cx| editor.add_lane(cx)))
-            .on_action(cx.listener(|editor, _: &ImportAudio, _, cx| editor.import_audio(cx)))
-            .on_action(cx.listener(|editor, _: &SaveProject, _, cx| editor.save_project(cx)))
-            .on_action(
-                cx.listener(|editor, _: &NewProject, window, cx| editor.new_project(window, cx)),
-            )
             .on_action(cx.listener(|editor, _: &SelectAllLanes, _, cx| editor.select_all_lanes(cx)))
             .on_action(
                 cx.listener(|editor, _: &SilenceSelection, _, cx| {
@@ -65,7 +56,6 @@ impl Render for Editor {
             .on_action(cx.listener(|editor, _: &Redo, _, cx| editor.history(true, cx)))
             .on_action(cx.listener(|editor, _: &SelectAll, _, cx| editor.select_all(cx)))
             .on_action(cx.listener(|editor, _: &TogglePlayback, _, cx| editor.toggle_playback(cx)))
-            .on_action(cx.listener(|editor, _: &CloseWindow, window, cx| editor.close(window, cx)))
             .on_action(cx.listener(|editor, _: &Quit, window, cx| editor.close(window, cx)))
             .size_full()
             .flex()
@@ -73,17 +63,15 @@ impl Render for Editor {
             .bg(rgb(BACKGROUND))
             .text_color(rgb(INK))
             .text_size(px(13.))
-            .child(self.toolbar(inset, compact, cx))
+            .child(self.titlebar(track, compact, window.is_fullscreen(), cx))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .px(inset)
-                    .pb(inset)
                     .child(self.workspace(track, compact, cx))
-                    .child(self.transport(track, cx))
+                    .child(self.transport(track, compact, cx))
                     .when_some(self.error.clone(), |el, error| {
                         el.child(
                             div()
@@ -104,91 +92,74 @@ impl Render for Editor {
 }
 
 impl Editor {
-    fn toolbar(&self, inset: Pixels, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn titlebar(
+        &self,
+        track: Option<&Track>,
+        compact: bool,
+        fullscreen: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let drag_region = || {
+            div().on_mouse_down(MouseButton::Left, move |event, window, _| {
+                if fullscreen {
+                    return;
+                }
+                if event.click_count == 2 {
+                    window.titlebar_double_click();
+                } else {
+                    window.start_window_move();
+                }
+            })
+        };
+        let name = match track {
+            Some(track) if self.is_modified() => format!("{}  •", track.name),
+            Some(track) => track.name.clone(),
+            None => "Project studio".into(),
+        };
+
         div()
-            .flex_none()
             .flex()
-            .items_center()
-            .justify_between()
-            .h(px(60.))
-            .px(inset)
+            .flex_none()
+            .h(px(44.))
+            .bg(rgb(BACKGROUND))
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(26.))
-                            .bg(rgb(INK))
-                            .rounded_md()
-                            .child(signal(&[5., 10., 15., 9., 5.], 2., 1., BACKGROUND)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(19.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("qwave"),
-                    )
-                    .when(!compact, |el| {
-                        el.child(
-                            mono()
-                                .ml_2()
-                                .pl_3()
-                                .border_l_1()
-                                .border_color(rgb(BORDER))
-                                .text_color(rgb(MUTED))
-                                .child("PROJECT STUDIO"),
-                        )
-                    }),
+                    .flex_none()
+                    .w(gutter(compact))
+                    // AppKit owns the traffic lights at the left of the titlebar.
+                    .when(!fullscreen, |el| el.pl(px(80.)))
+                    .child(drag_region().flex_1()),
             )
             .child(
                 div()
                     .flex()
-                    .gap_2()
+                    .flex_1()
+                    .min_w_0()
+                    .mt(px(5.))
+                    .rounded_t_md()
+                    .bg(rgb(if track.is_some() { PANEL } else { WELL }))
                     .child(
-                        button("new", "New", !self.is_busy(), false).on_click(cx.listener(
-                            |editor, _: &ClickEvent, window, cx| editor.new_project(window, cx),
-                        )),
+                        drag_region()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .px_3()
+                            .gap_2()
+                            .child(signal(&[5., 10., 15., 9., 5.], 2., 1., MUTED))
+                            .child(label("qwave"))
+                            .child(label("/"))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(name),
+                            ),
                     )
-                    .child(
-                        button("open", "Open…", !self.is_busy(), false)
-                            .when(!compact, |el| el.child(keycap("⌘O")))
-                            .on_click(cx.listener(|editor, _: &ClickEvent, window, cx| {
-                                editor.choose_file(window, cx)
-                            })),
-                    )
-                    .child(
-                        button("import", "Import…", !self.is_busy(), false).on_click(
-                            cx.listener(|editor, _: &ClickEvent, _, cx| editor.import_audio(cx)),
-                        ),
-                    )
-                    .child(
-                        button(
-                            "save",
-                            "Save",
-                            self.project.is_some() && !self.is_busy(),
-                            false,
-                        )
-                        .on_click(
-                            cx.listener(|editor, _: &ClickEvent, _, cx| editor.save_project(cx)),
-                        ),
-                    )
-                    .child(
-                        button(
-                            "export",
-                            "Export Mix…",
-                            self.track.is_some() && !self.is_busy(),
-                            true,
-                        )
-                        .when(!compact, |el| {
-                            el.child(mono().text_color(rgb(0x444444)).child("⌘⇧E"))
-                        })
-                        .on_click(cx.listener(|editor, _: &ClickEvent, _, cx| editor.export(cx))),
-                    ),
+                    .when_some(track, |el, track| {
+                        el.child(self.zoom_controls(track, compact, cx))
+                    }),
             )
     }
 
@@ -205,11 +176,12 @@ impl Editor {
             .flex()
             .items_center()
             .gap_1()
-            .h(px(45.))
+            .flex_wrap()
+            .py_1()
             .px_3()
             .border_b_1()
             .border_color(rgb(BORDER))
-            .bg(rgb(0x181818))
+            .bg(rgb(PANEL))
             .child(
                 button("undo", "Undo", ready && self.can_undo(), false).on_click(
                     cx.listener(|editor, _: &ClickEvent, _, cx| editor.history(false, cx)),
@@ -261,43 +233,18 @@ impl Editor {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgb(BORDER))
             .bg(rgb(PANEL))
             .map(|el| match track {
                 Some(track) => el
-                    .child(self.track_header(track, compact, cx))
                     .child(self.edit_bar(track, cx))
                     .child(time_ruler(track, compact))
                     .child(self.chart(track, compact, cx)),
-                None => el
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .h(px(36.))
-                            .px_3()
-                            .border_b_1()
-                            .border_color(rgb(BORDER))
-                            .child(label("Waveform")),
-                    )
-                    .child(self.placeholder(cx)),
+                None => el.child(self.placeholder()),
             })
     }
 
-    fn track_header(&self, track: &Track, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn zoom_controls(&self, track: &Track, compact: bool, cx: &mut Context<Self>) -> Div {
         let info = track.audio.info();
-        let kind = if info.encoding == "pcm_float" {
-            "float"
-        } else {
-            "PCM"
-        };
-        let details = format!(
-            "{} Hz · {}-bit {} · {} ch · {} frames",
-            info.sample_rate, info.bits_per_sample, kind, info.channels, info.frames,
-        );
         let visible = &track.visible.range;
         let current = &track.requested;
         let can_zoom_out = !self.is_busy() && current.end - current.start < info.frames;
@@ -306,78 +253,53 @@ impl Editor {
             .flex_none()
             .flex()
             .items_center()
-            .gap_3()
-            .h(px(58.))
-            .px_3()
-            .border_b_1()
-            .border_color(rgb(BORDER))
+            .px_2()
+            .gap_2()
+            .child(label("Zoom"))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(if self.is_modified() {
-                                format!("{}  •", track.name)
-                            } else {
-                                track.name.clone()
-                            }),
-                    )
-                    .child(mono().text_color(rgb(MUTED)).truncate().child(details)),
-            )
-            .child(
-                div()
-                    .flex_none()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(label("Zoom"))
+                    .gap_1()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(button("zoom-out", "−", can_zoom_out, false).on_click(
-                                cx.listener(|editor, _: &ClickEvent, _, cx| {
-                                    editor.zoom(0.5, 0.5, cx);
-                                }),
-                            ))
-                            .child(button("zoom-in", "+", can_zoom_in, false).on_click(
-                                cx.listener(|editor, _: &ClickEvent, _, cx| {
-                                    editor.zoom(2.0, 0.5, cx);
-                                }),
-                            ))
-                            .child(button("fit", "Fit", can_zoom_out, false).on_click(
-                                cx.listener(|editor, _: &ClickEvent, _, cx| {
-                                    if let Some(track) = &editor.track {
-                                        editor.view(0..track.audio.info().frames, cx);
-                                    }
-                                }),
-                            )),
+                        button("zoom-out", "−", can_zoom_out, false).on_click(cx.listener(
+                            |editor, _: &ClickEvent, _, cx| {
+                                editor.zoom(0.5, 0.5, cx);
+                            },
+                        )),
                     )
-                    .when(!compact, |el| {
-                        el.child(
-                            mono()
-                                .min_w(px(50.))
-                                .text_right()
-                                .text_color(rgb(MUTED))
-                                .child(format!(
-                                    "{:.1}×",
-                                    info.frames.max(1) as f64
-                                        / (visible.end - visible.start).max(1) as f64
-                                )),
-                        )
-                    }),
+                    .child(
+                        button("zoom-in", "+", can_zoom_in, false).on_click(cx.listener(
+                            |editor, _: &ClickEvent, _, cx| {
+                                editor.zoom(2.0, 0.5, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        button("fit", "Fit", can_zoom_out, false).on_click(cx.listener(
+                            |editor, _: &ClickEvent, _, cx| {
+                                if let Some(track) = &editor.track {
+                                    editor.view(0..track.audio.info().frames, cx);
+                                }
+                            },
+                        )),
+                    ),
             )
+            .when(!compact, |el| {
+                el.child(
+                    mono()
+                        .min_w(px(50.))
+                        .text_right()
+                        .text_color(rgb(MUTED))
+                        .child(format!(
+                            "{:.1}×",
+                            info.frames.max(1) as f64 / (visible.end - visible.start).max(1) as f64
+                        )),
+                )
+            })
     }
 
-    fn placeholder(&self, cx: &mut Context<Self>) -> Div {
+    fn placeholder(&self) -> Div {
         div()
             .relative()
             .flex()
@@ -422,17 +344,8 @@ impl Editor {
             .child(div().text_color(rgb(MUTED)).child(if self.loading {
                 "Preparing the waveform."
             } else {
-                "Import audio to create a project."
+                "Choose Open or Import Audio from the File menu."
             }))
-            .when(!self.loading, |el| {
-                el.child(
-                    button("open-empty", "Choose file…", true, true)
-                        .mt_1()
-                        .on_click(cx.listener(|editor, _: &ClickEvent, window, cx| {
-                            editor.choose_file(window, cx)
-                        })),
-                )
-            })
     }
 
     fn chart(&self, _track: &Track, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -479,7 +392,7 @@ impl Editor {
         let ticks = ruler_ticks(&waveform.range, track.audio.info().sample_rate, compact);
         let name = lane.name.clone();
         let row = div().w_full().flex().flex_none().h(px(height)).border_b_1().border_color(rgb(BORDER))
-                    .child(div().w(px(180.)).flex_none().flex().items_center().gap_1().px_2()
+                    .child(div().w(gutter(compact)).flex_none().flex().items_center().gap_1().px_2()
                         .bg(rgb(if selected { 0x343434 } else { 0x191919 }))
                         .child(div().id(("select-lane", id)).cursor_pointer().flex_1().min_w_0().flex().items_center().gap_2()
                             .child(div().size(px(7.)).rounded_full().bg(lane_color(id as usize)))
@@ -508,7 +421,7 @@ impl Editor {
         Some(row)
     }
 
-    fn transport(&self, track: Option<&Track>, cx: &mut Context<Self>) -> Div {
+    fn transport(&self, track: Option<&Track>, compact: bool, cx: &mut Context<Self>) -> Div {
         let selection = track.and_then(|track| track.selection.as_ref());
         let sample_rate = track.map_or(1, |track| track.audio.info().sample_rate);
         let position = timecode(
@@ -547,7 +460,8 @@ impl Editor {
             .flex_none()
             .flex()
             .flex_col()
-            .mt_2()
+            .border_t_1()
+            .border_color(rgb(BORDER))
             .child(
                 div()
                     .flex()
@@ -555,9 +469,6 @@ impl Editor {
                     .gap_3()
                     .h(px(46.))
                     .px_3()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(BORDER))
                     .bg(rgb(PANEL))
                     .child(
                         div()
@@ -570,7 +481,7 @@ impl Editor {
                                     editor.toggle_playback(cx)
                                 }),
                             ))
-                            .when(track.is_some(), |el| el.child(keycap("Space"))),
+                            .when(track.is_some() && !compact, |el| el.child(keycap("Space"))),
                     )
                     .child(
                         div()
@@ -606,7 +517,7 @@ impl Editor {
                     .items_center()
                     .justify_between()
                     .h(px(26.))
-                    .px_1()
+                    .px_3()
                     .gap_2()
                     .child(
                         div()
@@ -630,17 +541,31 @@ impl Editor {
                                 "Audio project".into()
                             }),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(11.))
-                            .text_color(rgb(MUTED))
-                            .child(if track.is_some() {
-                                "Drag to select · Pinch to zoom · Scroll sideways to pan"
-                            } else {
-                                "⌘O to open a file"
-                            }),
-                    ),
+                    .when(!compact || track.is_some(), |el| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .text_size(px(11.))
+                                .text_color(rgb(MUTED))
+                                .child(if let Some(track) = track {
+                                    let info = track.audio.info();
+                                    format!(
+                                        "{} Hz · {}-bit {} · {} ch · {} frames",
+                                        info.sample_rate,
+                                        info.bits_per_sample,
+                                        if info.encoding == "pcm_float" {
+                                            "float"
+                                        } else {
+                                            "PCM"
+                                        },
+                                        info.channels,
+                                        info.frames
+                                    )
+                                } else {
+                                    "⌘O to open a file".into()
+                                }),
+                        )
+                    }),
             )
     }
 }
@@ -797,7 +722,7 @@ fn time_ruler(track: &Track, compact: bool) -> Div {
         .bg(rgb(0x161616))
         .child(
             div()
-                .w(px(GUTTER))
+                .w(gutter(compact))
                 .flex_none()
                 .flex()
                 .items_center()
