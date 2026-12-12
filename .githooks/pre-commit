@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+tree=$(git write-tree)
+exec .githooks/check-format "$tree"

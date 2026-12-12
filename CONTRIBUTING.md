@@ -11,6 +11,14 @@ Install the Apple Command Line Tools (`xcode-select --install`) and a stable Rus
 - `src/bin/qwave-app.rs` and `src/bin/qwave_app/` contain UI state and rendering.
 - `src/main.rs` and `src/project_cli.rs` expose the command-line interface.
 
+Enable the repository's local format checks once per clone:
+
+```sh
+git config --local core.hooksPath .githooks
+```
+
+The hooks run `cargo fmt --check` on the staged snapshot before commit and each outgoing tip before push. Run `cargo fmt` and stage the reviewed changes to fix a failure. The hooks never rewrite files.
+
 ## Before opening a pull request
 
 ```sh

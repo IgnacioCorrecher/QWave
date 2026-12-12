@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+while read -r local_ref oid remote_ref remote_oid; do
+    case "$oid" in *[!0]*) ;; *) continue ;; esac # deleted ref
+    .githooks/check-format "$oid" </dev/null
+done

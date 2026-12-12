@@ -1,0 +1,12 @@
+#!/bin/sh
+# Check the actual Git snapshot, including partially staged files, without
+# formatting or stashing the contributor's working tree.
+set -eu
+snapshot=$(mktemp -d "${TMPDIR:-/tmp}/QWave-fmt.XXXXXXXX")
+trap 'rm -rf "$snapshot"' EXIT
+git archive --format=tar "$1" > "$snapshot/tree.tar"
+tar -xf "$snapshot/tree.tar" -C "$snapshot"
+if [ -f "$snapshot/Cargo.toml" ] && ! (cd "$snapshot" && cargo fmt --check); then
+    echo "QWave: formatting failed. Run cargo fmt, review and stage the changes, then commit before pushing." >&2
+    exit 1
+fi

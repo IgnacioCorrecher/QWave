@@ -891,7 +891,11 @@ impl Editor {
                 .text_color(rgb(if on { BACKGROUND } else { MUTED }))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(11.))
-                .child(gpui::svg().data(svg).size(px(15.)).text_color(rgb(if on { BACKGROUND } else { MUTED })))
+                .child(gpui::svg().data(svg).size(px(15.)).text_color(rgb(if on {
+                    BACKGROUND
+                } else {
+                    MUTED
+                })))
                 .when(ready, |el| {
                     el.cursor_pointer()
                         .hover(|s| s.border_1().border_color(rgb(MUTED)))
