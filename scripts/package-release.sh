@@ -50,6 +50,7 @@ contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "target/QWave-$version.app/Contents/Info.plist" "$contents/"
 cp assets/QWave.icns LICENSE "$contents/Resources/"
+cp assets/agents/LICENSE "$contents/Resources/LobeIcons-LICENSE.txt"
 python3 scripts/notices.py > "$contents/Resources/Third-party notices.txt"
 for bin in qwave qwave-app; do
     dest="$contents/MacOS/$bin"

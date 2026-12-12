@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
-- Install the QWave Agent Skill from the app menu or with `qwave skill install`.
+- Install the QWave Agent Skill for Codex, OpenCode or Claude Code. Review destinations, follow installation progress and copy a sample prompt.
+- Choose CLI installation targets with `qwave skill install --agent`.
 - Display stereo imports as one track and split the channels for independent edits.
 - Use QWave consistently in the app, menus and bundle metadata.
 

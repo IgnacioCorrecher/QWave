@@ -78,7 +78,7 @@ Waveform requests accept 1–4096 buckets and return at most one bucket per fram
 
 ### Agent skill
 
-Choose **QWave → Install Agent Skill** in a build from `main`. Select one or more agent icons, click **Continue**, review the paths and click **Install skill**. QWave checks the destinations, writes the files and verifies them. Click **Copy prompt** to try the skill in a new chat.
+Choose **QWave → Install Agent Skill**. Select one or more agent icons, click **Continue**, review the paths and click **Install skill**. QWave checks the destinations, writes the files and verifies them. Click **Copy prompt** to try the skill in a new chat.
 
 To select agents from the bundled CLI:
 
