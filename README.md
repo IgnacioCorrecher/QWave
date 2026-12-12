@@ -44,7 +44,7 @@ WAV support is built in. Other formats depend on macOS Core Audio or an optional
 
 ## Edit with an agent
 
-In builds from `main`, choose **QWave → Install Agent Skill**. Then ask Codex, OpenCode or Claude Code:
+In builds from `main`, choose **QWave → Install Agent Skill**. Select the icons for Codex, OpenCode or Claude Code, review the destinations and click **Install skill**. Copy the example prompt into a new chat, or try:
 
 > Use QWave to remove the first 2.5 seconds of interview.wav, fade in the next 250 ms, and save a new WAV. Check the duration.
 

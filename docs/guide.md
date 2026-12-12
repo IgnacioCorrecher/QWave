@@ -78,13 +78,15 @@ Waveform requests accept 1–4096 buckets and return at most one bucket per fram
 
 ### Agent skill
 
-Choose **QWave → Install Agent Skill** in a build from `main`, or run the same installer from its bundled CLI:
+Choose **QWave → Install Agent Skill** in a build from `main`. Select one or more agent icons, click **Continue**, review the paths and click **Install skill**. QWave checks the destinations, writes the files and verifies them. Click **Copy prompt** to try the skill in a new chat.
+
+To select agents from the bundled CLI:
 
 ```sh
-/Applications/QWave.app/Contents/MacOS/qwave skill install
+/Applications/QWave.app/Contents/MacOS/qwave skill install --agent codex,opencode,claude-code
 ```
 
-QWave writes a local Markdown skill in `~/.agents/skills/qwave/SKILL.md` for Codex and OpenCode. When `~/.claude` exists it also installs in `~/.claude/skills/qwave/SKILL.md`. The app reports the actual paths, including shared skill directories. No changes to PATH, API keys or agent permissions are needed. Your agent needs access to the files and permission to run the CLI.
+QWave writes `SKILL.md` under `~/.agents/skills/qwave` for Codex, `~/.config/opencode/skills/qwave` for OpenCode and `~/.claude/skills/qwave` for Claude Code. OpenCode can also discover Codex and Claude Code skills. Without `--agent`, the CLI uses the shared Codex location and adds Claude Code if `~/.claude` exists. No changes to PATH, API keys or agent permissions are needed. Your agent needs access to the files and permission to run the CLI.
 
 Open a new chat or reload skills, then ask for a specific edit. For example: “Use QWave to silence 01:10–01:12 on both channels of take.wav without shortening it. Save a new file.” Save any open project first: the CLI edits files, not unsaved changes in the window.
 

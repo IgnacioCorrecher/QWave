@@ -47,53 +47,142 @@ fn check_target(path: &Path, content: &str) -> io::Result<bool> {
     ))
 }
 
-fn install_at(home: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut paths = Vec::new();
-    let content = managed(SKILL);
-    // Codex and OpenCode share .agents. Claude Code uses its own directory.
-    for root in [".agents", ".claude"] {
-        let config = home.join(root);
-        if root == ".claude" && !config.is_dir() {
-            continue;
-        }
-        let dir = config.join("skills/qwave");
-        if dir.is_symlink() {
-            return Err(io::Error::other(format!(
-                "Refusing to replace linked skill {}",
-                dir.display()
-            )));
-        }
-        fs::create_dir_all(&dir)?;
-        let path = dir.canonicalize()?.join("SKILL.md");
-        if !paths.contains(&path) {
-            check_target(&path, &content)?;
-            paths.push(path);
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Agent {
+    Codex,
+    #[value(name = "opencode")]
+    OpenCode,
+    ClaudeCode,
+}
+
+impl Agent {
+    pub const ALL: [Self; 3] = [Self::Codex, Self::OpenCode, Self::ClaudeCode];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::OpenCode => "OpenCode",
+            Self::ClaudeCode => "Claude Code",
         }
     }
-    for path in &paths {
-        if check_target(path, &content)? {
-            continue;
-        }
-        let mut file = NamedTempFile::new_in(path.parent().unwrap())?;
-        file.write_all(content.as_bytes())?;
-        if path.try_exists()? {
-            file.persist(path)?;
-        } else {
-            file.persist_noclobber(path)?;
+
+    pub fn directory(self) -> &'static str {
+        match self {
+            Self::Codex => ".agents/skills/qwave",
+            Self::OpenCode => ".config/opencode/skills/qwave",
+            Self::ClaudeCode => ".claude/skills/qwave",
         }
     }
-    Ok(paths)
+}
+
+fn home() -> io::Result<PathBuf> {
+    std::env::home_dir().ok_or_else(|| io::Error::other("Home directory unavailable"))
+}
+
+// Validate every target before the first write. The UI can show progress
+// while the CLI runs the same steps synchronously.
+pub struct Installation {
+    paths: Vec<PathBuf>,
+    content: String,
+}
+
+impl Installation {
+    pub fn prepare(agents: &[Agent]) -> io::Result<Self> {
+        Self::at(&home()?, agents)
+    }
+
+    fn at(home: &Path, agents: &[Agent]) -> io::Result<Self> {
+        if agents.is_empty() {
+            return Err(io::Error::other("Select at least one agent."));
+        }
+        let mut paths = Vec::new();
+        let content = managed(SKILL);
+        for agent in agents {
+            let dir = home.join(agent.directory());
+            if dir.is_symlink() {
+                return Err(io::Error::other(format!(
+                    "Refusing to replace linked skill {}",
+                    dir.display()
+                )));
+            }
+            fs::create_dir_all(&dir)?;
+            let path = dir.canonicalize()?.join("SKILL.md");
+            if !paths.contains(&path) {
+                check_target(&path, &content)?;
+                paths.push(path);
+            }
+        }
+        Ok(Self { paths, content })
+    }
+
+    pub fn write(&self) -> io::Result<()> {
+        for path in &self.paths {
+            if check_target(path, &self.content)? {
+                continue;
+            }
+            let mut file = NamedTempFile::new_in(path.parent().unwrap())?;
+            file.write_all(self.content.as_bytes())?;
+            if path.try_exists()? {
+                file.persist(path)?;
+            } else {
+                file.persist_noclobber(path)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn verify(self) -> io::Result<Vec<PathBuf>> {
+        for path in &self.paths {
+            if !check_target(path, &self.content)? {
+                return Err(io::Error::other(format!(
+                    "Could not verify {}",
+                    path.display()
+                )));
+            }
+        }
+        Ok(self.paths)
+    }
+}
+
+pub fn install_for(agents: &[Agent]) -> io::Result<Vec<PathBuf>> {
+    let install = Installation::prepare(agents)?;
+    install.write()?;
+    install.verify()
 }
 
 pub fn install() -> io::Result<Vec<PathBuf>> {
-    let home =
-        std::env::home_dir().ok_or_else(|| io::Error::other("Home directory unavailable"))?;
-    install_at(&home)
+    let mut defaults = vec![Agent::Codex];
+    if home()?.join(".claude").is_dir() {
+        defaults.push(Agent::ClaudeCode);
+    }
+    install_for(&defaults)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn install_at(home: &Path) -> io::Result<Vec<PathBuf>> {
+        let install = Installation::at(home, &[Agent::Codex, Agent::ClaudeCode])?;
+        install.write()?;
+        install.verify()
+    }
+
+    #[test]
+    fn only_selected_agents_receive_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        assert!(Installation::at(home, &[]).is_err());
+        let plan = Installation::at(home, &[Agent::OpenCode, Agent::OpenCode]).unwrap();
+        plan.write().unwrap();
+        assert_eq!(plan.verify().unwrap().len(), 1);
+        assert!(
+            home.join(".config/opencode/skills/qwave/SKILL.md")
+                .is_file()
+        );
+        assert!(!home.join(".agents").exists());
+        assert!(!home.join(".claude").exists());
+    }
 
     #[test]
     fn install_updates_only_unmodified_skills() {

@@ -177,6 +177,7 @@ impl LaneList {
 
 struct Editor {
     tour: Option<view::TourStep>,
+    skill_setup: Option<view::SkillSetup>,
     focus: FocusHandle,
     timing: Rc<Cell<Option<Instant>>>,
     timing_rows: Rc<Cell<usize>>,
@@ -213,6 +214,7 @@ impl Editor {
     fn new(focus: FocusHandle) -> Self {
         Self {
             tour: None,
+            skill_setup: None,
             focus,
             timing: Rc::new(Cell::new(None)),
             timing_rows: Rc::new(Cell::new(0)),
@@ -247,39 +249,14 @@ impl Editor {
     }
 
     fn is_busy(&self) -> bool {
-        self.loading || self.editing || self.exporting || self.confirming
-    }
-
-    fn install_agent_skill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_busy() {
-            return;
-        }
-        self.confirming = true;
-        let job = cx
-            .background_executor()
-            .spawn(async { qwave::skill::install() });
-        cx.spawn_in(window, async move |editor, cx| {
-            let result = job.await;
-            let _ = editor.update_in(cx, |editor, window, cx| {
-                editor.confirming = false;
-                let (level, title, detail) = match result {
-                    Ok(paths) => {
-                        let locations = paths.iter().map(|p| p.display().to_string())
-                            .collect::<Vec<_>>().join("\n");
-                        let message = format!(
-                            "Start a new chat with your agent and try:\n\n\
-                             “Use QWave to fade in the first second of my recording and save a new WAV.”\n\n\
-                             Installed in:\n{locations}"
-                        );
-                        (PromptLevel::Info, "QWave agent skill installed", message)
-                    }
-                    Err(err) => (PromptLevel::Warning, "Couldn’t install the QWave agent skill", err.to_string()),
-                };
-                drop(window.prompt(level, title, Some(&detail), &["OK"], cx));
-                cx.notify();
-            });
-        }).detach();
-        cx.notify();
+        self.loading
+            || self.editing
+            || self.exporting
+            || self.confirming
+            || self
+                .skill_setup
+                .as_ref()
+                .is_some_and(view::SkillSetup::installing)
     }
 
     fn file_actions(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {

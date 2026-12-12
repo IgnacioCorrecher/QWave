@@ -78,7 +78,11 @@ enum Command {
 #[derive(Subcommand)]
 enum SkillCommand {
     /// Install for Codex, OpenCode and existing Claude Code profiles.
-    Install,
+    Install {
+        /// Select agents explicitly. Repeat or separate with commas.
+        #[arg(long = "agent", value_enum, value_delimiter = ',')]
+        agents: Vec<qwave::skill::Agent>,
+    },
 }
 
 #[derive(Args)]
@@ -181,9 +185,14 @@ struct Failure {
 fn run(command: Command) -> Result<Output, AudioError> {
     Ok(Output::Read(match command {
         Command::Skill {
-            command: SkillCommand::Install,
+            command: SkillCommand::Install { agents },
         } => {
-            let paths = qwave::skill::install().map_err(AudioError::Skill)?;
+            let paths = if agents.is_empty() {
+                qwave::skill::install()
+            } else {
+                qwave::skill::install_for(&agents)
+            }
+            .map_err(AudioError::Skill)?;
             return Ok(Output::Project(
                 serde_json::json!({"operation":"skill_install","paths":paths}),
             ));

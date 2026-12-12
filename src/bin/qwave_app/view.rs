@@ -13,6 +13,9 @@ use gpui::{
 
 #[path = "icons.rs"]
 mod icons;
+#[path = "skill_setup.rs"]
+mod skill_setup;
+pub(super) use skill_setup::SkillSetup;
 #[path = "tour.rs"]
 mod tour;
 use icons::Icon;
@@ -72,11 +75,11 @@ impl Render for Editor {
             .text_size(px(13.))
             .on_action(
                 cx.listener(|editor, _: &super::InstallAgentSkill, window, cx| {
-                    editor.install_agent_skill(window, cx)
+                    editor.open_skill_setup(window, cx)
                 }),
             )
             .on_action(cx.listener(|editor, _: &super::ShowTour, window, cx| {
-                if !editor.is_busy() {
+                if !editor.is_busy() && editor.skill_setup.is_none() {
                     editor.stop();
                     editor.drag_anchor = None;
                     editor.tour = Some(TourStep::Import);
@@ -84,6 +87,15 @@ impl Render for Editor {
                     cx.notify();
                 }
             }));
+        if let Some(setup) = &self.skill_setup {
+            return root
+                .on_key_down(cx.listener(Self::skill_key))
+                .on_action(cx.listener(|editor, _: &super::CloseWindow, window, cx| {
+                    editor.close(window, cx)
+                }))
+                .child(self.titlebar(self.track.as_ref(), compact, window.is_fullscreen(), cx))
+                .child(setup.page(window.viewport_size().height < px(485.), cx));
+        }
         // Keep editor actions, drop targets and timeline gestures out of the tour.
         if let Some(step) = self.tour {
             return root
@@ -238,6 +250,7 @@ impl Editor {
             })
         };
         let name = match track {
+            _ if self.skill_setup.is_some() => "Agent skill".into(),
             Some(track) if self.is_modified() => format!("{}  •", track.name),
             Some(track) => track.name.clone(),
             None if self.project.is_some() => {
@@ -290,38 +303,44 @@ impl Editor {
                                     .child(name),
                             ),
                     )
-                    .when(self.project.is_some() && self.tour.is_none(), |el| {
-                        el.child(
-                            button("import", Icon::Import, !self.is_busy(), false)
-                                .on_click(cx.listener(|e, _, _, cx| e.import_audio(cx))),
-                        )
-                        .child(
-                            button("save", Icon::Save, !self.is_busy(), false)
-                                .on_click(cx.listener(|e, _, _, cx| e.save_project(cx))),
-                        )
-                    })
-                    .when_some(track.filter(|_| self.tour.is_none()), |el, t| {
-                        let ready = !self.is_busy() && t.audio.info().frames > 0;
-                        el.when(t.selection.is_some(), |el| {
+                    .when(
+                        self.project.is_some() && self.tour.is_none() && self.skill_setup.is_none(),
+                        |el| {
                             el.child(
-                                pill(
-                                    "excerpt",
-                                    if compact {
-                                        "Selection…"
-                                    } else {
-                                        "Export selection"
-                                    },
-                                    ready,
-                                    false,
-                                )
-                                .on_click(cx.listener(|e, _, _, cx| e.export(true, cx))),
+                                button("import", Icon::Import, !self.is_busy(), false)
+                                    .on_click(cx.listener(|e, _, _, cx| e.import_audio(cx))),
                             )
-                        })
-                        .child(
-                            pill("export", "Export mix", ready, true)
-                                .on_click(cx.listener(|e, _, _, cx| e.export(false, cx))),
-                        )
-                    }),
+                            .child(
+                                button("save", Icon::Save, !self.is_busy(), false)
+                                    .on_click(cx.listener(|e, _, _, cx| e.save_project(cx))),
+                            )
+                        },
+                    )
+                    .when_some(
+                        track.filter(|_| self.tour.is_none() && self.skill_setup.is_none()),
+                        |el, t| {
+                            let ready = !self.is_busy() && t.audio.info().frames > 0;
+                            el.when(t.selection.is_some(), |el| {
+                                el.child(
+                                    pill(
+                                        "excerpt",
+                                        if compact {
+                                            "Selection…"
+                                        } else {
+                                            "Export selection"
+                                        },
+                                        ready,
+                                        false,
+                                    )
+                                    .on_click(cx.listener(|e, _, _, cx| e.export(true, cx))),
+                                )
+                            })
+                            .child(
+                                pill("export", "Export mix", ready, true)
+                                    .on_click(cx.listener(|e, _, _, cx| e.export(false, cx))),
+                            )
+                        },
+                    ),
             )
     }
 

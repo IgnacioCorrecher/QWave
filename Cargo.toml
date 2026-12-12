@@ -6,7 +6,7 @@ description = "A multitrack audio project editor for macOS"
 license = "MIT"
 repository = "https://github.com/IgnacioCorrecher/qwave"
 default-run = "qwave"
-include = ["/src/**", "/skills/qwave/SKILL.md", "/tests/**", "/scripts/build-app.sh", "/assets/QWave.png", "/assets/QWave.icns", "/README.md", "/LICENSE"]
+include = ["/src/**", "/skills/qwave/SKILL.md", "/tests/**", "/scripts/build-app.sh", "/assets/agents/**", "/assets/QWave.png", "/assets/QWave.icns", "/README.md", "/LICENSE"]
 
 [features]
 default = ["gui"]

@@ -25,6 +25,7 @@ mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 install -m 755 "target/$profile/qwave-app" "$bundle/Contents/MacOS/qwave-app"
 install -m 755 "target/$profile/qwave" "$bundle/Contents/MacOS/qwave"
 install -m 644 "assets/QWave.icns" "$bundle/Contents/Resources/QWave.icns"
+install -m 644 "assets/agents/LICENSE" "$bundle/Contents/Resources/LobeIcons-LICENSE.txt"
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
