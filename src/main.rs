@@ -11,7 +11,7 @@ use qwave::{Audio, AudioError};
 use serde::Serialize;
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(version, display_name = "QWave", about)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -19,6 +19,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Install or refresh the QWave Agent Skill for this user.
+    Skill {
+        #[command(subcommand)]
+        command: SkillCommand,
+    },
     /// Manage persistent multitrack projects.
     Project {
         #[command(subcommand)]
@@ -68,6 +73,12 @@ enum Command {
         #[command(flatten)]
         range: Frames,
     },
+}
+
+#[derive(Subcommand)]
+enum SkillCommand {
+    /// Install for Codex, OpenCode and existing Claude Code profiles.
+    Install,
 }
 
 #[derive(Args)]
@@ -169,6 +180,14 @@ struct Failure {
 
 fn run(command: Command) -> Result<Output, AudioError> {
     Ok(Output::Read(match command {
+        Command::Skill {
+            command: SkillCommand::Install,
+        } => {
+            let paths = qwave::skill::install().map_err(AudioError::Skill)?;
+            return Ok(Output::Project(
+                serde_json::json!({"operation":"skill_install","paths":paths}),
+            ));
+        }
         Command::Formats => {
             return Ok(Output::Project(
                 serde_json::json!({"operation":"formats","capabilities":formats::capabilities()}),
@@ -273,7 +292,7 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 if error.kind() != io::ErrorKind::BrokenPipe {
-                    let _ = writeln!(io::stderr(), "qwave: {error}");
+                    let _ = writeln!(io::stderr(), "QWave: {error}");
                 }
                 ExitCode::FAILURE
             }

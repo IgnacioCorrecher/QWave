@@ -15,12 +15,15 @@ use serde::Serialize;
 
 pub mod formats;
 pub mod project;
+pub mod skill;
 
 pub const MAX_BUCKETS: usize = 4096;
 const BLOCK_FRAMES: usize = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AudioError {
+    #[error("QWave skill installation failed: {0}")]
+    Skill(#[source] std::io::Error),
     #[error("project: {0}")]
     Project(String),
     #[error("audio format: {0}")]
@@ -50,6 +53,7 @@ pub enum AudioError {
 impl AudioError {
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Skill(_) => "skill_install",
             Self::Project(_) => "project_error",
             Self::Format(_) => "format_error",
             Self::Wav(hound::Error::IoError(_)) => "io",

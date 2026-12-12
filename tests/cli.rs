@@ -221,3 +221,34 @@ fn empty_timelines_round_trip_and_can_accept_paste() {
     ));
     assert_eq!(samples(&replacement), [-1., 0., -1., 0.]);
 }
+
+#[test]
+fn skill_install_is_repeatable_and_preserves_a_custom_skill() {
+    let home = tempfile::tempdir().unwrap();
+    let install = || {
+        Command::new(env!("CARGO_BIN_EXE_qwave"))
+            .env("HOME", home.path())
+            .args(["skill", "install"])
+            .output()
+            .unwrap()
+    };
+    let path = home.path().join(".agents/skills/qwave/SKILL.md");
+    for _ in 0..2 {
+        let response = install();
+        assert!(response.status.success());
+        let json: Value = serde_json::from_slice(&response.stdout).unwrap();
+        assert_eq!(json["operation"], "skill_install");
+        assert_eq!(json["paths"], json!([path.canonicalize().unwrap()]));
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .starts_with("---\nname: qwave\n")
+        );
+    }
+    std::fs::write(&path, "My own skill").unwrap();
+    let response = install();
+    assert!(!response.status.success());
+    let json: Value = serde_json::from_slice(&response.stderr).unwrap();
+    assert_eq!(json["error"], "skill_install");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "My own skill");
+}

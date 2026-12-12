@@ -70,6 +70,11 @@ impl Render for Editor {
             .bg(rgb(BACKGROUND))
             .text_color(rgb(INK))
             .text_size(px(13.))
+            .on_action(
+                cx.listener(|editor, _: &super::InstallAgentSkill, window, cx| {
+                    editor.install_agent_skill(window, cx)
+                }),
+            )
             .on_action(cx.listener(|editor, _: &super::ShowTour, window, cx| {
                 if !editor.is_busy() {
                     editor.stop();
@@ -276,7 +281,7 @@ impl Editor {
                             .px_3()
                             .gap_2()
                             .child(signal(&[5., 10., 15., 9., 5.], 2., 1., ACCENT))
-                            .child(div().font_weight(FontWeight::BOLD).child("qwave"))
+                            .child(div().font_weight(FontWeight::BOLD).child("QWave"))
                             .child(label("/"))
                             .child(
                                 div()
@@ -569,7 +574,7 @@ impl Editor {
             } else if empty {
                 "Drop files to add them as separate lanes."
             } else {
-                "Open a recording or a saved qwave project."
+                "Open a recording or a saved QWave project."
             }))
             .when(!self.loading, |el| {
                 el.child(
@@ -986,7 +991,7 @@ impl Editor {
                     && let Some(start) = timing.take()
                 {
                     eprintln!(
-                        "qwave timing: first waveform lane draw: {:.1} ms; row builds: {}",
+                        "QWave timing: first waveform lane draw: {:.1} ms; row builds: {}",
                         start.elapsed().as_secs_f64() * 1000.,
                         timing_rows.get()
                     );

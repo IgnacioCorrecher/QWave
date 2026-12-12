@@ -48,7 +48,7 @@ app="$stage/QWave.app"
 contents="$app/Contents"
 # Only distribute the files built for this release.
 mkdir -p "$contents/MacOS" "$contents/Resources"
-cp "target/qwave-$version.app/Contents/Info.plist" "$contents/"
+cp "target/QWave-$version.app/Contents/Info.plist" "$contents/"
 cp assets/QWave.icns LICENSE "$contents/Resources/"
 python3 scripts/notices.py > "$contents/Resources/Third-party notices.txt"
 for bin in qwave qwave-app; do

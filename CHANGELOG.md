@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Install the QWave Agent Skill from the app menu or with `qwave skill install`.
+- Display stereo imports as one track and split the channels for independent edits.
+- Use QWave consistently in the app, menus and bundle metadata.
+
 ## 0.3.2
 
 - Sign the macOS app and bundled CLI with Developer ID and hardened runtime.

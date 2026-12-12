@@ -3,7 +3,7 @@
 set -eu
 
 if [ "$(uname -s)" != Darwin ]; then
-    echo "qwave: the app bundle requires macOS" >&2
+    echo "QWave: the app bundle requires macOS" >&2
     exit 1
 fi
 
@@ -20,7 +20,7 @@ esac
 # Keep bundle output under target even when Cargo is configured to build elsewhere.
 cargo build --locked --bins ${flag:+$flag} --target-dir target
 version=$("target/$profile/qwave" --version | cut -d" " -f2)
-bundle="target/qwave-$version.app"
+bundle="target/QWave-$version.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 install -m 755 "target/$profile/qwave-app" "$bundle/Contents/MacOS/qwave-app"
 install -m 755 "target/$profile/qwave" "$bundle/Contents/MacOS/qwave"
@@ -37,7 +37,9 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key>
     <string>$version</string>
     <key>CFBundleName</key>
-    <string>qwave</string>
+    <string>QWave</string>
+    <key>CFBundleDisplayName</key>
+    <string>QWave</string>
     <key>CFBundleIconFile</key>
     <string>QWave.icns</string>
     <key>CFBundlePackageType</key>

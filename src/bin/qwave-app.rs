@@ -25,6 +25,7 @@ actions!(
     qwave,
     [
         ShowTour,
+        InstallAgentSkill,
         OpenWav,
         ImportAudio,
         SaveProject,
@@ -247,6 +248,38 @@ impl Editor {
 
     fn is_busy(&self) -> bool {
         self.loading || self.editing || self.exporting || self.confirming
+    }
+
+    fn install_agent_skill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy() {
+            return;
+        }
+        self.confirming = true;
+        let job = cx
+            .background_executor()
+            .spawn(async { qwave::skill::install() });
+        cx.spawn_in(window, async move |editor, cx| {
+            let result = job.await;
+            let _ = editor.update_in(cx, |editor, window, cx| {
+                editor.confirming = false;
+                let (level, title, detail) = match result {
+                    Ok(paths) => {
+                        let locations = paths.iter().map(|p| p.display().to_string())
+                            .collect::<Vec<_>>().join("\n");
+                        let message = format!(
+                            "Start a new chat with your agent and try:\n\n\
+                             “Use QWave to fade in the first second of my recording and save a new WAV.”\n\n\
+                             Installed in:\n{locations}"
+                        );
+                        (PromptLevel::Info, "QWave agent skill installed", message)
+                    }
+                    Err(err) => (PromptLevel::Warning, "Couldn’t install the QWave agent skill", err.to_string()),
+                };
+                drop(window.prompt(level, title, Some(&detail), &["OK"], cx));
+                cx.notify();
+            });
+        }).detach();
+        cx.notify();
     }
 
     fn file_actions(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
@@ -1274,7 +1307,11 @@ fn main() {
     use clap::Parser;
 
     #[derive(Parser)]
-    #[command(version, about = "Open and edit qwave projects and audio")]
+    #[command(
+        version,
+        name = "QWave",
+        about = "Open and edit QWave projects and audio"
+    )]
     struct Options {
         /// Project or audio file to open on launch.
         path: Option<PathBuf>,
@@ -1324,7 +1361,11 @@ fn main() {
             }
         });
         cx.set_menus([
-            Menu::new("qwave").items([MenuItem::action("Quit qwave", Quit)]),
+            Menu::new("QWave").items([
+                MenuItem::action("Install Agent Skill", InstallAgentSkill),
+                MenuItem::separator(),
+                MenuItem::action("Quit QWave", Quit),
+            ]),
             Menu::new("File").items([
                 MenuItem::action("New Project", NewProject),
                 MenuItem::action("Open Project or Audio…", OpenWav),
@@ -1380,7 +1421,7 @@ fn main() {
         let open = cx.open_window(
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
-                    title: Some("qwave".into()),
+                    title: Some("QWave".into()),
                     appears_transparent: true,
                     traffic_light_position: Some(gpui::point(px(14.), px(15.))),
                 }),
@@ -1418,7 +1459,7 @@ fn main() {
         );
         cx.spawn(async move |cx| {
             if let Err(err) = open.await {
-                eprintln!("qwave: could not open a window: {err}");
+                eprintln!("QWave: could not open a window: {err}");
                 std::process::exit(1);
             }
             cx.update(|cx| cx.activate(true));

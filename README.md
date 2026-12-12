@@ -31,7 +31,7 @@ A short tour introduces the editor on first launch. Skip it at any time or repla
 
 ## Make your first edit
 
-<img align="right" src="docs/images/welcome.png" alt="QWave's welcome window with Open file and New project buttons" width="38%">
+<img align="right" src="docs/images/welcome.png" alt="QWave's welcome window with Open file and New project buttons" width="28%">
 
 1. Drop a recording into the window. Stereo files open as one track with stacked left and right waveforms.
 2. Drag across the waveform. Press **Space** to listen, **⌘L** to loop, or **⌘2** to zoom in.
@@ -41,6 +41,14 @@ A short tour introduces the editor on first launch. Skip it at any time or repla
 <br clear="right">
 
 WAV support is built in. Other formats depend on macOS Core Audio or an optional FFmpeg installation. See the [editing and format guide](docs/guide.md) for channel routing, shortcuts and export details.
+
+## Edit with an agent
+
+In builds from `main`, choose **QWave → Install Agent Skill**. Then ask Codex, OpenCode or Claude Code:
+
+> Use QWave to remove the first 2.5 seconds of interview.wav, fade in the next 250 ms, and save a new WAV. Check the duration.
+
+The [skill](skills/qwave/SKILL.md) teaches the agent to find the bundled CLI, translate timestamps into frames, work on copies and verify output. It works on saved files. See [setup and removal](docs/guide.md#agent-skill).
 
 ## Automate edits
 
@@ -62,11 +70,11 @@ Requires macOS, Rust and Apple's Command Line Tools. GPUI compiles Metal shaders
 
 ```sh
 scripts/build-app.sh            # release app and matching CLI
-open target/qwave-0.3.2.app
-target/qwave-0.3.2.app/Contents/MacOS/qwave --help
+open target/QWave-0.3.2.app
+target/QWave-0.3.2.app/Contents/MacOS/qwave --help
 ```
 
-The versioned bundle can coexist with older installations. Move it to Applications if desired. To open another instance without closing the current one, use `open -n target/qwave-0.3.2.app`. To run from source, use `cargo run --locked --bin qwave-app`. For a CLI-only build use `cargo build --locked --no-default-features --bin qwave`.
+The versioned bundle can coexist with older installations. Move it to Applications if desired. To open another instance without closing the current one, use `open -n target/QWave-0.3.2.app`. To run from source, use `cargo run --locked --bin qwave-app`. For a CLI-only build use `cargo build --locked --no-default-features --bin qwave`.
 
 ## Community
 

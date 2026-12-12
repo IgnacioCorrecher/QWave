@@ -39,7 +39,7 @@ impl Editor {
             && let Err(err) = std::fs::create_dir_all(path.parent().unwrap())
                 .and_then(|_| std::fs::write(path, b""))
         {
-            eprintln!("qwave: could not save quick tour preference: {err}");
+            eprintln!("QWave: could not save quick tour preference: {err}");
         }
         self.tour = step;
         self.focus.focus(window, cx);

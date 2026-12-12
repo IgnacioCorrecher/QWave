@@ -76,6 +76,20 @@ Single-file edit commands keep the channels together. Missing end means end of f
 
 Waveform requests accept 1–4096 buckets and return at most one bucket per frame. Given `n` returned buckets and `length = end_frame - start_frame`, bucket `i` covers frames `start_frame + floor(i * length / n)` through (but excluding) `start_frame + floor((i + 1) * length / n)`.
 
+### Agent skill
+
+Choose **QWave → Install Agent Skill** in a build from `main`, or run the same installer from its bundled CLI:
+
+```sh
+/Applications/QWave.app/Contents/MacOS/qwave skill install
+```
+
+QWave writes a local Markdown skill in `~/.agents/skills/qwave/SKILL.md` for Codex and OpenCode. When `~/.claude` exists it also installs in `~/.claude/skills/qwave/SKILL.md`. The app reports the actual paths, including shared skill directories. No changes to PATH, API keys or agent permissions are needed. Your agent needs access to the files and permission to run the CLI.
+
+Open a new chat or reload skills, then ask for a specific edit. For example: “Use QWave to silence 01:10–01:12 on both channels of take.wav without shortening it. Save a new file.” Save any open project first: the CLI edits files, not unsaved changes in the window.
+
+Repeat the command to refresh an unmodified installation. QWave refuses to overwrite a customized skill. To uninstall, delete only the installed `SKILL.md` files shown by the installer.
+
 ### Agent interface
 
 Commands never prompt. Success writes one JSON object with `schema_version: 1` and an `operation` to stdout. Project mutations return the updated state; export returns the destination and mix properties. Single-file inspect returns decoded audio properties; waveform returns `peaks` or `channel_peaks`; play returns `status: "completed"` after playback. Single-file WAV writes retain the existing `audio` result; other formats report the input to the encoder as `render`, not an invented encoded bit depth.
